@@ -22,6 +22,7 @@ Give times as minutes:seconds. Only the drop needs care: the beatgrid is lined u
   --rest-bars 16    Length of the rest loop, in whole phrases of 4 bars
   --drop-bars 16    Length of the drop section, in whole phrases of 4 bars
   --title, --artist Replace what the file is tagged with
+  --cover art.jpg   Picture to use instead of the artwork in the file
   --exact           Use the drop time as given, without moving it onto the nearest hit`
 
 const Time = z
@@ -38,6 +39,7 @@ const Options = z.object({
   "drop-bars": z.coerce.number().default(16),
   title: z.string().optional(),
   artist: z.string().optional(),
+  cover: z.string().optional(),
   exact: z.boolean().default(false),
 })
 const Tags = z.object({
@@ -65,6 +67,7 @@ function readOptions() {
         "drop-bars": text,
         title: text,
         artist: text,
+        cover: text,
         exact: { type: "boolean" },
       },
     })
@@ -82,6 +85,8 @@ const escape = (text: string) =>
 const options = readOptions()
 const source = Bun.file(options.file)
 if (!(await source.exists())) stop(`There is no file at ${options.file}`)
+const picture = options.cover === undefined ? undefined : Bun.file(options.cover)
+if (picture && !(await picture.exists())) stop(`There is no picture at ${options.cover}`)
 const bytes = new Uint8Array(await source.arrayBuffer())
 const { common } = await parseBuffer(bytes, { mimeType: "audio/mpeg" })
 const tags = Tags.parse(common)
@@ -115,13 +120,14 @@ try {
   const src = `./audio/${slug}.mp3`
   const old = tracks.find((t) => t.audio.kind === "file" && t.audio.src === src)
 
-  // Cover: the file's own artwork, or a plain one with the title on it.
+  // Cover: the picture given, the file's own artwork, or a plain one with the title on it.
   await mkdir(join(music, "covers/s"), { recursive: true })
   const art = selectCover(common.picture)
-  const original = join(work, art ? "cover" : "cover.svg")
+  const original = join(work, picture || art ? "cover" : "cover.svg")
   await Bun.write(
     original,
-    art?.data ??
+    picture ??
+      art?.data ??
       `<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="1400"><rect width="1400" height="1400" fill="#2b4a5e"/><text x="90" y="1290" font-family="Helvetica" font-weight="bold" font-size="${Math.min(260, Math.round(2000 / title.length))}" fill="#fff">${escape(title)}</text></svg>`,
   )
   const cover = `covers/${slug}.jpg`

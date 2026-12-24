@@ -406,7 +406,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
       </div>
       <Slider
         class="py-4"
-        thumbLabels={["Lead-in in seconds"]}
+        thumbLabels={["Longest build-up in seconds"]}
         min={LEAD_IN.min}
         max={LEAD_IN.max}
         step={LEAD_IN.step}
@@ -552,7 +552,8 @@ export function Player(props: { tracks: Library["tracks"] }) {
         <Show when={tab() === "lead"}>
           <Title>Lead-in</Title>
           <p class="px-4 pt-2 text-[15px] leading-[22px] text-sub">
-            Time from Start set to the drop, for every track.
+            The build-up starts on the next 4-bar line. If it is longer than this, it starts partway
+            through.
           </p>
           <LeadIn />
           <Show when={!idle() && !live()}>
@@ -665,11 +666,10 @@ export function Player(props: { tracks: Library["tracks"] }) {
                 variant="onArt"
                 size="icon-touch"
                 class="flex-col gap-0 text-[11px] leading-3 font-bold tabular-nums"
-                aria-label={`Lead-in, ${target()} seconds`}
+                aria-label={`Longest build-up, ${target()} seconds`}
                 onClick={() => setSheet(true)}
               >
-                <Timer class="size-[18px]" />
-                {target()} s
+                <Timer class="size-[18px]" />≤ {target()} s
               </Button>
             </Show>
           </div>
@@ -857,7 +857,8 @@ export function Player(props: { tracks: Library["tracks"] }) {
           <DrawerHeader>
             <DrawerTitle class="text-lg font-bold">Lead-in</DrawerTitle>
             <DrawerDescription class="text-[15px]">
-              Time from Start set to the drop, for every track.
+              The build-up starts on the next 4-bar line. If it is longer than this, it starts
+              partway through.
             </DrawerDescription>
           </DrawerHeader>
           <LeadIn />

@@ -24,23 +24,24 @@ export type Plan = {
 const TOO_SOON = 0.15
 
 /**
- * Leaves the rest loop on the phrase line that puts the drop closest to the target.
+ * Leaves the rest loop on the next phrase line, so that Start set is heard almost at once.
  * `position` is in seconds from the start of the rest loop, which is where its phrases count from.
+ * `longest` only matters for a build-up that lasts longer, which is entered partway.
  */
-export function planLeadIn(track: Tempo & { build: Bars }, position: number, target: number): Plan {
+export function planLeadIn(
+  track: Tempo & { build: Bars },
+  position: number,
+  longest: number,
+): Plan {
   const phrase = phraseSec(track)
   const bars = track.build[1] - track.build[0]
   const line = untilLine(position, phrase)
-  const first = line < TOO_SOON ? line + phrase : line
-  // A build-up longer than the target is entered partway, whole phrases before the drop.
+  const join = line < TOO_SOON ? line + phrase : line
+  // Whole phrases before the drop, so that the build-up still starts on a phrase line.
   const whole = Math.floor(bars / BARS_PER_PHRASE)
-  const long = bars * barSec(track) > target && whole > 0
+  const long = bars * barSec(track) > longest && whole > 0
   const keep = long
-    ? BARS_PER_PHRASE * Math.max(1, Math.min(whole, Math.round((target - first) / phrase)))
+    ? BARS_PER_PHRASE * Math.max(1, Math.min(whole, Math.floor(longest / phrase)))
     : bars
-  const build = keep * barSec(track)
-  const miss = (join: number) => Math.abs(join + build - target)
-  let join = first
-  while (miss(join + phrase) < miss(join)) join += phrase
-  return { join, drop: join + build, skip: bars - keep }
+  return { join, drop: join + keep * barSec(track), skip: bars - keep }
 }

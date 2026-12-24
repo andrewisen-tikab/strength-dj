@@ -26,6 +26,8 @@ bun run add-track ~/Music/song.mp3 --bpm 128 --rest 0:30 --build 1:15 --drop 1:3
 Only the drop needs care. It is moved onto the nearest hit, and the other parts snap to bars counted
 from it. Run the command again to change a track, or without arguments to see every option.
 
+If the file has no artwork, add a picture with `--cover art.jpg`.
+
 Tracks go in `music/`, which git ignores. Once it has any, the Player shows those instead of the
 invented ones.
 

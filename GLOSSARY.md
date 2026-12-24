@@ -25,7 +25,7 @@ The beats and bars of a **Track**, given by its tempo and the position of its fi
 Four consecutive bars of a **Track**, the unit in which the **Lead-in** is assembled.
 
 **Rest Loop**:
-The part of a **Track** that repeats while the user rests, and that fills out the **Lead-in** when the **Build-up** is too short.
+The part of a **Track** that repeats while the user rests.
 _Avoid_: Verse, intro
 
 **Build-up**:
@@ -50,7 +50,7 @@ The user's signal that a lift is coming, which begins the **Lead-in** of the cur
 _Avoid_: Play, go
 
 **Lead-in**:
-The music between **Start Set** and the **Drop**: the **Rest Loop** repeated as needed, then the **Build-up**. It aims for a target duration, but always joins on a **Phrase** boundary even if that shifts the **Drop**.
+The music between **Start Set** and the **Drop**: the **Rest Loop** up to the next **Phrase** boundary, then the **Build-up**.
 _Avoid_: Countdown, intro, Lift Sequence
 
 **Cancel**:
