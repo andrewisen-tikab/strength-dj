@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js"
 
 import type { Engine } from "./engine"
-import { length, phraseSec } from "./lead-in"
+import { barAt, barSec, phraseSec } from "./lead-in"
 import type { Track } from "./schema"
 
 const STEP = 3,
@@ -11,7 +11,7 @@ const STEP = 3,
 const level = (t: Track, sec: number) => {
   const p = t.peaks
   return (
-    ((p[Math.min(p.length - 1, Math.max(0, Math.floor((sec / length(t)) * p.length)))] ?? 0) /
+    ((p[Math.min(p.length - 1, Math.max(0, Math.floor((sec / t.duration) * p.length)))] ?? 0) /
       100) **
     0.85
   )
@@ -68,7 +68,7 @@ export function Waveform(props: {
     const half = (box?.clientWidth ?? 390) / 2
     start = sec
     const x =
-      ((down ? sec - (drag / PX()) * length(props.track) : sec) / length(props.track)) * PX()
+      ((down ? sec - (drag / PX()) * props.track.duration : sec) / props.track.duration) * PX()
     past.style.transform = marks.style.transform = `translate3d(${half - x}px,0,0)`
     ahead.style.transform = `translate3d(${-x}px,0,0)`
   }
@@ -94,8 +94,8 @@ export function Waveform(props: {
     const r = box.getBoundingClientRect(),
       px = moved ? -drag : e.clientX - r.left - r.width / 2
     const to = Math.min(
-      length(props.track) - phraseSec(props.track),
-      Math.max(0, start + (px / PX()) * length(props.track)),
+      props.track.duration - phraseSec(props.track),
+      Math.max(0, start + (px / PX()) * props.track.duration),
     )
     drag = 0
     props.engine.seek(to)
@@ -110,7 +110,7 @@ export function Waveform(props: {
       tabindex={props.seekable ? 0 : undefined}
       aria-label={props.seekable ? "Position in track. Drag or tap to jump" : "Waveform"}
       aria-valuemin="0"
-      aria-valuemax={Math.round(length(props.track))}
+      aria-valuemax={Math.round(props.track.duration)}
       aria-valuenow={Math.round(start)}
       onKeyDown={(e) => {
         const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0
@@ -160,9 +160,12 @@ export function Waveform(props: {
       >
         <For each={PARTS}>
           {([k, name]) => {
-            const at = () => (props.track[k][0] / props.track.phrases) * PX(),
+            const at = () => (barAt(props.track, props.track[k][0]) / props.track.duration) * PX(),
               wide = () =>
-                ((props.track[k][1] - props.track[k][0]) / props.track.phrases) * PX() - 3
+                (((props.track[k][1] - props.track[k][0]) * barSec(props.track)) /
+                  props.track.duration) *
+                  PX() -
+                3
             return (
               <span
                 class="absolute top-0 flex h-[22px] items-center"

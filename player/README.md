@@ -15,4 +15,29 @@ bun run dev
 | `bun run build`               | Type check and build the static site to `dist/` |
 | `bun scripts/demo-library.ts` | Rewrite the invented tracks in `public/`        |
 
-`public/library.json` lists the tracks. Its format is defined in `src/schema.ts`.
+## Your own tracks
+
+On a Mac, add an MP3 with the times of its parts:
+
+```bash
+bun run add-track ~/Music/song.mp3 --bpm 128 --rest 0:30 --build 1:15 --drop 1:30.2
+```
+
+Only the drop needs care. It is moved onto the nearest hit, and the other parts snap to bars counted
+from it. Run the command again to change a track, or without arguments to see every option.
+
+Tracks go in `music/`, which git ignores. Once it has any, the Player shows those instead of the
+invented ones.
+
+## On your iPhone
+
+```bash
+bun run phone
+```
+
+Open the `en0` address it prints in Safari, on the same Wi-Fi. Anyone on that network can open it
+while it runs.
+
+## Format
+
+`public/library.json` lists the invented tracks, and `music/library.json` yours. The format is defined in `src/schema.ts`.

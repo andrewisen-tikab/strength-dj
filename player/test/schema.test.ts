@@ -20,10 +20,11 @@ describe("Library", () => {
     ["no tracks", { version: 1, tracks: [] }],
     ["two tracks with one id", { version: 1, tracks: [first, first] }],
     ["a BPM sent as text", withTrack({ bpm: "128" })],
-    ["a part that ends before it starts", withTrack({ rest: [8, 4] })],
-    ["a gap between build-up and drop", withTrack({ build: [10, 11] })],
-    ["a drop past the end", withTrack({ phrases: 13 })],
+    ["a part that ends before it starts", withTrack({ rest: [32, 16] })],
+    ["a gap between build-up and drop", withTrack({ build: [40, 44] })],
+    ["a drop past the end", withTrack({ duration: 60 })],
     ["a colour that could carry other CSS", withTrack({ color: "red;}" })],
+    ["a loop that is not whole phrases", withTrack({ rest: [16, 30] })],
     ["an unknown kind of audio", withTrack({ audio: { kind: "stream" } })],
   ])("rejects %s", (_, value) => {
     expect(Library.safeParse(value).success).toBe(false)

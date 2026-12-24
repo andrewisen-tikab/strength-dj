@@ -5,7 +5,7 @@ printWidth = 100
 semi = false
 sortImports = true
 sortPackageJson = true
-ignorePatterns = ["public/library.json"]
+ignorePatterns = ["public/library.json", "music/"]
 
 [fmt.sortTailwindcss]
 stylesheet = "./src/index.css"

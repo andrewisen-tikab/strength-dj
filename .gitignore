@@ -2,3 +2,6 @@ node_modules/
 dist/
 *.tsbuildinfo
 .DS_Store
+
+# Your own tracks. Copyrighted, so never committed.
+player/music/

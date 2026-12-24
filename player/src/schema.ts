@@ -1,12 +1,19 @@
 // Every shape that enters the app from outside. Types come from the schemas, never the other way round.
 import { z } from "zod"
 
-/** Where a part starts and ends, in phrases from the first beat. */
+import { barAt, BARS_PER_PHRASE } from "./lead-in"
+
+/** Where a part starts and ends, in bars from the first beat. */
 const Part = z
   .tuple([z.int().nonnegative(), z.int().positive()])
   .readonly()
   .refine(([from, to]) => from < to, "A part must end after it starts")
 export type Part = z.infer<typeof Part>
+/** A part that repeats, so it has to be whole phrases long. */
+const Loop = Part.refine(
+  ([from, to]) => (to - from) % BARS_PER_PHRASE === 0,
+  "A loop must be whole phrases of 4 bars",
+)
 
 /** An MP3 exported by the Preparation App, relative to the page. */
 const FileAudio = z.object({ kind: z.literal("file"), src: z.string().min(1) })
@@ -14,6 +21,8 @@ const FileAudio = z.object({ kind: z.literal("file"), src: z.string().min(1) })
 /** Stand-in music made in code, until real tracks are exported. */
 const SketchAudio = z.object({
   kind: z.literal("sketch"),
+  /** Unlike the track's own parts, these are in phrases. */
+  phrases: z.int().positive(),
   key: z.int().min(0).max(127),
   feel: z.int().min(0).max(2),
   main: Part,
@@ -27,10 +36,13 @@ export const Track = z
     title: z.string().trim().min(1),
     artist: z.string().trim().min(1),
     bpm: z.number().min(40).max(250),
-    phrases: z.int().positive(),
-    rest: Part,
+    /** Seconds from the start of the audio to the first beat of bar 0. */
+    firstBeat: z.number().nonnegative(),
+    /** Seconds. */
+    duration: z.number().positive(),
+    rest: Loop,
     build: Part,
-    drop: Part,
+    drop: Loop,
     cover: z.string().min(1),
     thumb: z.string().min(1),
     /** The cover's ground colour. */
@@ -43,8 +55,8 @@ export const Track = z
     path: ["build"],
     message: "The build-up must lead straight into the drop",
   })
-  .refine((t) => Math.max(t.rest[1], t.drop[1]) <= t.phrases, {
-    path: ["phrases"],
+  .refine((t) => barAt(t, Math.max(t.rest[1], t.drop[1])) <= t.duration + 0.01, {
+    path: ["duration"],
     message: "Every part must fit inside the track",
   })
 export type Track = z.infer<typeof Track>

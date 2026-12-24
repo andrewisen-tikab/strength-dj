@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "phone": "vite build && vite preview --host",
+    "add-track": "bun scripts/add-track.ts",
     "build": "bun check && vite build",
     "preview": "vite preview",
     "verify": "bun fmt --check && bun lint && bun check && bun test"
@@ -26,6 +28,7 @@
     "@solidjs/vite-plugin": "^3.0.1",
     "@tailwindcss/vite": "^4.3.5",
     "@types/bun": "^1.5.0",
+    "music-metadata": "^13.6.5",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.1.2",
     "vite": "^8.4.6"

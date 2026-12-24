@@ -1,14 +1,17 @@
 // Plays a track as rest loop -> build-up -> drop section (looped), joining only on phrase lines.
-import { phraseSec, planLeadIn } from "./lead-in"
-import type { Part, Track } from "./schema"
+import { barAt, barSec, planLeadIn, untilLine } from "./lead-in"
+import { cutLoop } from "./loop"
+import type { Track } from "./schema"
 
 export type Mode = "rest" | "free" | "lead" | "drop" | "paused"
+/** Seconds in the track. */
+type Span = readonly [from: number, to: number]
 type Voice = {
   src: AudioBufferSourceNode
   gain: GainNode
   at: number
   off: number
-  loop: Part | undefined
+  loop: Span | undefined
 }
 
 const LEVEL = 0.85
@@ -16,6 +19,13 @@ const LEVEL = 0.85
 const CROSSFADE = 4
 const SHORT = 0.05
 const CLICK = 0.012
+
+/** Asks Safari to keep playing when the phone is locked, and with the silent switch on. */
+function playInBackground() {
+  if (!("audioSession" in navigator)) return
+  const session: unknown = navigator.audioSession
+  if (typeof session === "object" && session !== null) Reflect.set(session, "type", "playback")
+}
 
 export class Engine {
   mode: Mode = "rest"
@@ -27,6 +37,7 @@ export class Engine {
   private a: Voice | undefined
   private b: Voice | undefined
   private timer = 0
+  private interrupted = false
 
   constructor(
     public track: Track,
@@ -39,32 +50,75 @@ export class Engine {
 
   /** Call this directly from a tap: Safari only starts audio from one. */
   unlock() {
-    this.ctx ??= new AudioContext({ latencyHint: "interactive" })
+    if (!this.ctx) {
+      playInBackground()
+      const ctx = new AudioContext({ latencyHint: "interactive" })
+      ctx.addEventListener("statechange", () => this.stateChanged(ctx.state === "running"))
+      document.addEventListener("visibilitychange", () => {
+        if (this.interrupted && !document.hidden) void ctx.resume()
+      })
+      this.ctx = ctx
+    }
     void this.ctx.resume()
     return this.ctx
   }
 
-  private sec(phrases: number) {
-    return phrases * phraseSec(this.track)
+  /** A phone call or another app can stop the audio. Afterwards, pick up in the rest loop. */
+  private stateChanged(running: boolean) {
+    if (running && this.interrupted) {
+      this.interrupted = false
+      this.resume()
+    } else if (!running && this.a) {
+      this.pause()
+      this.interrupted = true
+    }
   }
 
-  private voice(at: number, off: number, loop?: Part, fade = CLICK): Voice | undefined {
+  private span([from, to]: Track["rest"]): Span {
+    return [barAt(this.track, from), barAt(this.track, to)]
+  }
+
+  private voice(at: number, off: number, loop?: Span, fade = CLICK): Voice | undefined {
     if (!this.audio) return undefined
     const ctx = this.unlock()
     const src = ctx.createBufferSource()
     const gain = ctx.createGain()
-    src.buffer = this.audio
+    // Where the voice's own audio starts in the track.
+    let origin = 0
+    let buffer = this.audio
     if (loop) {
+      // Repeating the whole track needs no blend, and would copy all of it.
+      if (loop[0] > 0) [buffer, origin] = this.cut(this.audio, Math.min(off, loop[0]), loop)
       src.loop = true
-      src.loopStart = this.sec(loop[0])
-      src.loopEnd = this.sec(loop[1])
+      src.loopStart = Math.max(0, loop[0] - origin)
+      src.loopEnd = loop[1] - origin
     }
+    // Can only be set once.
+    src.buffer = buffer
     src.connect(gain).connect(ctx.destination)
     const start = Math.max(at, ctx.currentTime)
     gain.gain.setValueAtTime(0, start)
     gain.gain.linearRampToValueAtTime(LEVEL, start + fade)
-    src.start(start, off + (start - at))
+    // Rounding can leave a hair below zero, which is refused.
+    src.start(start, Math.max(0, off - origin + (start - at)))
     return { src, gain, at, off, loop }
+  }
+
+  private cut(audio: AudioBuffer, from: number, loop: Span): [AudioBuffer, origin: number] {
+    const rate = audio.sampleRate
+    const first = Math.floor(from * rate)
+    const start = Math.round(loop[0] * rate)
+    const end = Math.round(loop[1] * rate)
+    const channels = Array.from({ length: audio.numberOfChannels }, (_, i) =>
+      cutLoop(audio.getChannelData(i), first, [start, end], rate),
+    )
+    const buffer = new AudioBuffer({
+      length: end - first + 2,
+      numberOfChannels: channels.length,
+      sampleRate: rate,
+    })
+    channels.forEach((samples, i) => buffer.copyToChannel(samples, i))
+    return [buffer, first / rate]
   }
 
   private end(v: Voice | undefined, at: number, fade = CLICK) {
@@ -88,8 +142,7 @@ export class Engine {
   private where(v: Voice, at: number) {
     const p = v.off + Math.max(0, at - v.at)
     if (!v.loop) return p
-    const from = this.sec(v.loop[0])
-    const to = this.sec(v.loop[1])
+    const [from, to] = v.loop
     return p >= to ? from + ((p - to) % (to - from)) : p
   }
 
@@ -97,7 +150,7 @@ export class Engine {
   pos(at = this.now) {
     if (this.b && at >= this.b.at) return this.where(this.b, at)
     if (this.a) return this.where(this.a, at)
-    return this.sec(this.track.rest[0])
+    return this.span(this.track.rest)[0]
   }
 
   private rest(at: number, fade: number) {
@@ -105,7 +158,8 @@ export class Engine {
     this.end(this.a, at, fade)
     this.end(this.b, at, fade)
     this.b = undefined
-    this.a = this.voice(at, this.sec(this.track.rest[0]), this.track.rest, fade)
+    const loop = this.span(this.track.rest)
+    this.a = this.voice(at, loop[0], loop, fade)
     this.mode = "rest"
     this.changed()
   }
@@ -124,7 +178,7 @@ export class Engine {
   }
 
   plan(target: number) {
-    return planLeadIn(this.track, this.a ? this.pos() : 0, target)
+    return planLeadIn(this.track, this.pos() - this.span(this.track.rest)[0], target)
   }
 
   lead(target: number) {
@@ -135,8 +189,8 @@ export class Engine {
     this.dropAt = this.now + plan.drop
     if (this.mode === "free") this.a.src.loop = false
     this.end(this.a, this.joinAt)
-    const from = this.sec(this.track.build[0] + plan.skip)
-    this.b = this.voice(this.joinAt, from, this.track.drop)
+    const from = barAt(this.track, this.track.build[0] + plan.skip)
+    this.b = this.voice(this.joinAt, from, this.span(this.track.drop))
     this.mode = "lead"
     clearTimeout(this.timer)
     this.timer = window.setTimeout(
@@ -150,8 +204,7 @@ export class Engine {
   }
 
   private nextBar() {
-    const bar = phraseSec(this.track) / 4
-    return this.now + bar - (this.pos() % bar)
+    return this.now + untilLine(this.pos() - this.track.firstBeat, barSec(this.track))
   }
 
   cancel() {
@@ -163,11 +216,12 @@ export class Engine {
     // The build-up has not started, so carry on from here as if nothing happened.
     const off = this.pos()
     const at = this.now + 0.02
-    const resting = off < this.sec(this.track.rest[1])
+    const loop = this.span(this.track.rest)
+    const resting = off < loop[1]
     clearTimeout(this.timer)
     this.dropUnheard()
     this.end(this.a, at)
-    this.a = this.voice(at, off + 0.02, resting ? this.track.rest : undefined)
+    this.a = this.voice(at, off + 0.02, resting ? loop : undefined)
     this.mode = resting ? "rest" : "free"
     this.changed()
   }
@@ -183,15 +237,16 @@ export class Engine {
   seek(sec: number) {
     if (this.mode !== "rest" && this.mode !== "free") return
     const at = this.now + 0.02
-    const { rest, phrases } = this.track
-    const resting = sec >= this.sec(rest[0]) && sec < this.sec(rest[1])
+    const loop = this.span(this.track.rest)
+    const resting = sec >= loop[0] && sec < loop[1]
     this.end(this.a, at)
-    this.a = this.voice(at, sec, resting ? rest : [0, phrases])
+    this.a = this.voice(at, sec, resting ? loop : [0, this.track.duration])
     this.mode = resting ? "rest" : "free"
     this.changed()
   }
 
   pause() {
+    this.interrupted = false
     clearTimeout(this.timer)
     this.end(this.a, this.now, 0.08)
     this.end(this.b, this.now, 0.08)
@@ -201,6 +256,7 @@ export class Engine {
   }
 
   resume() {
+    this.interrupted = false
     this.rest(this.now + 0.06, SHORT)
   }
 }

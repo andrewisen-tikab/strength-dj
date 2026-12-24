@@ -1,4 +1,5 @@
 // Writes public/library.json with ten invented tracks. Run it with: bun scripts/demo-library.ts
+import { phraseSec } from "../src/lead-in"
 import { Library } from "../src/schema"
 import { measure, sketch } from "../src/sketch"
 
@@ -52,16 +53,18 @@ const tracks = rows.map(([title, artist, bpm, key, feel, ...marks], id) => {
     title,
     artist,
     bpm,
-    phrases,
-    rest: [rest, rest + 4],
-    build: [build, drop],
-    drop: [drop, drop + 4],
+    firstBeat: 0,
+    duration: phrases * phraseSec({ bpm }),
+    rest: [rest * 4, rest * 4 + 16],
+    build: [build * 4, drop * 4],
+    drop: [drop * 4, drop * 4 + 16],
     cover: `./covers/${id}.jpg`,
     thumb: `./covers/s/${id}.jpg`,
     color: color[id],
     peaks: [0],
     audio: {
       kind: "sketch",
+      phrases,
       key,
       feel,
       main: [drop, end],

@@ -39,7 +39,7 @@ import {
   Undo2,
   X,
 } from "./icons"
-import { length, phraseSec } from "./lead-in"
+import { barAt, barSec } from "./lead-in"
 import { allAudio, audioQuery } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, SortOrder, type Track } from "./schema"
 import { load, save } from "./storage"
@@ -94,7 +94,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
   const [short, setShort] = createSignal(shortQuery.matches)
   let root!: HTMLDivElement
   let move: ((s: number) => void) | undefined
-  const loopSec = (p: readonly [number, number]) => (p[1] - p[0]) * phraseSec(engine.track)
+  const loopSec = (p: readonly [number, number]) => (p[1] - p[0]) * barSec(engine.track)
   const engine = new Engine(tracks[0], () => {
     if (engine.mode === "lead") setSpan([engine.dropFrom, engine.dropAt])
     if (engine.mode === "drop") setSpan([engine.dropAt, engine.dropAt + loopSec(engine.track.drop)])
@@ -118,7 +118,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
       const now = engine.now,
         at = engine.pos(now),
         t = engine.track,
-        r = t.rest[0] * phraseSec(t)
+        r = barAt(t, t.rest[0])
       move?.(at)
       setTime(clock(at))
       const front =
@@ -133,7 +133,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
           : engine.mode === "rest"
             ? (at - r) / loopSec(t.rest)
             : engine.mode === "free"
-              ? at / length(t)
+              ? at / t.duration
               : 0
       root.style.setProperty("--front", front.toFixed(4))
       root.style.setProperty("--ring", Math.min(1, Math.max(0, ring)).toFixed(3))
@@ -355,7 +355,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
                       when={t === failed()}
                       fallback={
                         <>
-                          {clock(length(t))}
+                          {clock(t.duration)}
                           <span aria-hidden="true">·</span>
                           {t.bpm} BPM
                         </>
@@ -688,7 +688,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
           <span class="pointer-events-none absolute top-[94px] left-1/2 flex h-[22px] -translate-x-1/2 -translate-y-1/2 items-center gap-2 bg-black px-2 text-[13px] font-bold tabular-nums">
             {time()}
             <span class="h-3 w-px bg-white/30" />
-            <span class="text-[#a0a0a0]">{clock(length(track()))}</span>
+            <span class="text-[#a0a0a0]">{clock(track().duration)}</span>
           </span>
         </div>
         <Show when={mode() === "free" && playing()}>

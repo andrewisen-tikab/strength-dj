@@ -1,6 +1,6 @@
 // Makes stand-in tracks in code, so there is real audio to loop. Exported MP3s replace this.
-import { length } from "./lead-in"
-import type { SketchAudio, Track } from "./schema"
+import { BARS_PER_PHRASE, phraseSec } from "./lead-in"
+import type { Part, SketchAudio, Track } from "./schema"
 
 export const SKETCH_RATE = 32000
 const SR = SKETCH_RATE
@@ -11,12 +11,16 @@ const BASS_LINES = [
   [0, 3, 5, 3],
 ] as const
 
+const phrases = ([from, to]: Part) => [from / BARS_PER_PHRASE, to / BARS_PER_PHRASE] as const
+
 export function sketch(
-  t: Pick<Track, "id" | "bpm" | "phrases" | "rest" | "build">,
+  t: Pick<Track, "id" | "bpm" | "rest" | "build">,
   s: SketchAudio,
 ): Float32Array<ArrayBuffer> {
   const beat = (60 / t.bpm) * SR
-  const n = Math.round(length(t) * SR)
+  const n = Math.round(s.phrases * phraseSec(t) * SR)
+  const rest = phrases(t.rest)
+  const build1 = phrases(t.build)
   const out = new Float32Array(n)
   let seed = 7 + t.id * 131
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1
@@ -59,22 +63,21 @@ export function sketch(
   }
 
   const { build: build2, drop: drop2 } = s.again
-  for (let b = 0; b < t.phrases * 16; b++) {
+  for (let b = 0; b < s.phrases * 16; b++) {
     const p = Math.floor(b / 16)
     const at = b * beat
-    const intro = p < t.rest[0]
-    const outro = p >= t.phrases - 3
+    const intro = p < rest[0]
+    const outro = p >= s.phrases - 3
     const drop = within(p, s.main) || within(p, drop2)
-    const build = [t.build, build2].find((part) => within(p, part))
+    const build = [build1, build2].find((part) => within(p, part))
     const rise = build ? (b / 16 - build[0]) / (build[1] - build[0]) : 0
     const lastBar = build !== undefined && p === build[1] - 1 && b % 16 >= 12
     if (!lastBar && p > 0) add(kick, at, drop ? 0.62 : build ? 0.36 : intro || outro ? 0.3 : 0.4)
-    if (p > 0 && p < t.phrases - 2) {
+    if (p > 0 && p < s.phrases - 2) {
       add(hat, at + beat / 2, drop ? 0.34 : 0.16)
       if (drop) for (const q of [0.25, 0.75]) add(hat, at + beat * q, 0.16)
     }
-    if (b % 2 === 1 && (drop || (p >= t.rest[1] && p < t.build[0])))
-      add(clap, at, drop ? 0.32 : 0.14)
+    if (b % 2 === 1 && (drop || (p >= rest[1] && p < build1[0]))) add(clap, at, drop ? 0.32 : 0.14)
     if (!intro && !build)
       for (let e = 1; e < 4; e++) add(bass[(b + e) % 4], at + (beat * e) / 4, drop ? 0.4 : 0.2)
     if (b % 4 === 0 && !drop) for (const c of chord) add(c, at, intro ? 0.09 : 0.075)
@@ -90,7 +93,7 @@ export function sketch(
   }
 
   // A noise riser under each build-up.
-  for (const [from, to] of [t.build, build2]) {
+  for (const [from, to] of [build1, build2]) {
     const start = Math.round(from * 16 * beat)
     const stop = Math.round(to * 16 * beat)
     let low = 0

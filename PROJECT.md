@@ -153,11 +153,11 @@ cannot disturb a lift.
 
 ## 9. Left to implementation
 
-- The final export format. `player/src/schema.ts` holds a first version, which the
-  **Preparation App** can write as `library.json`. It counts in whole **Phrases**
-  from the first beat, so it still needs the time of that beat and parts that start
-  on any bar.
+- The export format. `player/src/schema.ts` defines what the **Preparation App**
+  writes as `library.json`: the time of the first beat, and parts counted in bars
+  from it. It may still change.
 - Rust libraries for decoding, playback and BPM detection. Check maintenance,
   licensing and MP3 support before choosing.
 - Keeping marker positions aligned between the Mac and Safari, since MP3 decoders
-  can add different amounts of silence at the start of a file.
+  can add different amounts of silence at the start of a file. In a test, the Mac's
+  decoder and a Chromium browser were 13 ms apart. Safari is still to be measured.
