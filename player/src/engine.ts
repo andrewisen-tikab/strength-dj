@@ -48,6 +48,11 @@ export class Engine {
     return this.ctx?.currentTime ?? 0
   }
 
+  /** Seconds before what is playing now reaches the ears, which is a lot over Bluetooth. */
+  get delay() {
+    return this.ctx && "outputLatency" in this.ctx ? this.ctx.outputLatency : 0
+  }
+
   /** Call this directly from a tap: Safari only starts audio from one. */
   unlock() {
     if (!this.ctx) {
@@ -193,13 +198,19 @@ export class Engine {
     this.b = this.voice(this.joinAt, from, this.span(this.track.drop))
     this.mode = "lead"
     clearTimeout(this.timer)
+    // The screen calls `arrive` on the exact frame. This is for when it is off.
     this.timer = window.setTimeout(
-      () => {
-        this.mode = "drop"
-        this.changed()
-      },
-      (this.dropAt - this.now) * 1000,
+      () => this.arrive(),
+      (this.dropAt - this.now + this.delay) * 1000,
     )
+    this.changed()
+  }
+
+  /** The drop has been heard. */
+  arrive() {
+    if (this.mode !== "lead") return
+    clearTimeout(this.timer)
+    this.mode = "drop"
     this.changed()
   }
 

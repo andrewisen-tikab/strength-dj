@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid
 
 import type { Engine } from "./engine"
 import { barAt, barSec, phraseSec } from "./lead-in"
+import { calm } from "./motion"
 import type { Track } from "./schema"
 
 const STEP = 3,
@@ -47,11 +48,16 @@ function paint(canvas: HTMLCanvasElement, t: Track, PX: number, upper: string, l
   }
 }
 
+/** Milliseconds to slide to another place in the track. */
+const GLIDE = 350
+
 /** Scrolls under a fixed playhead: orange is played, white is still to come. */
 export function Waveform(props: {
   engine: Engine
   track: Track
   seekable: boolean
+  /** Whether the bars grow as they appear. */
+  enter: boolean
   ref: (move: (sec: number) => void) => void
 }) {
   let past!: HTMLCanvasElement,
@@ -63,7 +69,20 @@ export function Waveform(props: {
     start = 0,
     drag = 0,
     down = false,
-    moved = false
+    moved = false,
+    heard = 0,
+    gap = 0,
+    left = 0
+  /** Follows the music. Jumps, and the loop starting over, slide instead of cutting. */
+  const follow = (sec: number) => {
+    const now = performance.now()
+    if (Math.abs(sec - heard) > 0.5) {
+      gap = calm() ? 0 : start - sec
+      left = now
+    }
+    heard = sec
+    place(sec + gap * Math.max(0, 1 - (now - left) / GLIDE) ** 4)
+  }
   const place = (sec: number) => {
     const half = (box?.clientWidth ?? 390) / 2
     start = sec
@@ -73,7 +92,7 @@ export function Waveform(props: {
     ahead.style.transform = `translate3d(${-x}px,0,0)`
   }
   props.ref((s) => {
-    if (!down) place(s)
+    if (!down) follow(s)
   })
   onSettled(() => {
     const o = new ResizeObserver(() => setPX(Math.max(620, Math.round(box.clientWidth * 1.6))))
@@ -85,7 +104,8 @@ export function Waveform(props: {
     ([t, px]) => {
       paint(past, t, px, "#ff5500", "rgba(255,170,128,.8)")
       paint(ahead, t, px, "#fff", "rgba(255,255,255,.5)")
-      untrack(() => place(props.engine.pos()))
+      gap = 0
+      untrack(() => place((heard = props.engine.pos())))
     },
   )
   const finish = (e: PointerEvent) => {
@@ -97,6 +117,8 @@ export function Waveform(props: {
       props.track.duration - phraseSec(props.track),
       Math.max(0, start + (px / PX()) * props.track.duration),
     )
+    // Slide on from where the finger left it.
+    if (moved) start -= (drag / PX()) * props.track.duration
     drag = 0
     props.engine.seek(to)
   }
@@ -139,14 +161,18 @@ export function Waveform(props: {
         drag = 0
       }}
     >
-      <div class="absolute inset-y-0 left-0 w-1/2 overflow-hidden">
+      <div
+        class={`absolute inset-y-0 left-0 w-1/2 origin-[50%_70%] overflow-hidden ${props.enter ? "rise" : ""}`}
+      >
         <canvas
           ref={past}
           class="absolute left-0 max-w-none will-change-transform"
           style={size()}
         />
       </div>
-      <div class="absolute inset-y-0 left-1/2 w-1/2 overflow-hidden">
+      <div
+        class={`absolute inset-y-0 left-1/2 w-1/2 origin-[50%_70%] overflow-hidden ${props.enter ? "rise" : ""}`}
+      >
         <canvas
           ref={ahead}
           class="absolute left-0 max-w-none will-change-transform"
@@ -195,6 +221,8 @@ export function Ahead(props: {
   to: number
   ink: string
   soft: string
+  /** Whether the bars grow as they appear. */
+  enter: boolean
 }) {
   let canvas!: HTMLCanvasElement
   const draw = () => {
@@ -234,5 +262,11 @@ export function Ahead(props: {
     o.observe(canvas)
     return () => o.disconnect()
   })
-  return <canvas ref={canvas} aria-hidden="true" class="absolute inset-0 size-full" />
+  return (
+    <canvas
+      ref={canvas}
+      aria-hidden="true"
+      class={`absolute inset-0 size-full origin-[50%_64%] ${props.enter ? "rise" : ""}`}
+    />
+  )
 }

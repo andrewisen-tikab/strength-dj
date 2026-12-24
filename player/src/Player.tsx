@@ -1,7 +1,7 @@
 import type { JSX } from "@solidjs/web"
 import { debounce, throttle } from "@tanstack/pacer"
 import { useQueryClient } from "@tanstack/solid-query"
-import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
+import { createMemo, createSignal, flush, For, onSettled, Show, untrack } from "solid-js"
 
 import { Button } from "~/components/ui/button"
 import {
@@ -39,7 +39,8 @@ import {
   Undo2,
   X,
 } from "./icons"
-import { barAt, barSec } from "./lead-in"
+import { barAt, barSec, beats } from "./lead-in"
+import { calm, reorder } from "./motion"
 import { allAudio, audioQuery } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, SortOrder, type Track } from "./schema"
 import { load, save } from "./storage"
@@ -92,11 +93,20 @@ export function Player(props: { tracks: Library["tracks"] }) {
     shortQuery = matchMedia("(orientation: landscape) and (max-height: 32rem)")
   const [wide, setWide] = createSignal(wideQuery.matches)
   const [short, setShort] = createSignal(shortQuery.matches)
+  /** Once a set has started, the waveform grows back in when it returns. */
+  const [returning, setReturning] = createSignal(false)
   let root!: HTMLDivElement
+  let rows!: HTMLDivElement
+  /** The time to the drop, rounded like the button says it. The countdown never opens on more. */
+  let promised = Infinity
   let move: ((s: number) => void) | undefined
   const loopSec = (p: readonly [number, number]) => (p[1] - p[0]) * barSec(engine.track)
   const engine = new Engine(tracks[0], () => {
-    if (engine.mode === "lead") setSpan([engine.dropFrom, engine.dropAt])
+    if (engine.mode === "lead") {
+      setSpan([engine.dropFrom, engine.dropAt])
+      setReturning(true)
+      promised = Math.round(engine.dropAt - engine.now + engine.delay)
+    }
     if (engine.mode === "drop") setSpan([engine.dropAt, engine.dropAt + loopSec(engine.track.drop)])
     setMode(engine.mode)
     setTrack(engine.track)
@@ -113,19 +123,24 @@ export function Player(props: { tracks: Library["tracks"] }) {
     wideQuery.addEventListener("change", sized)
     shortQuery.addEventListener("change", sized)
     // Four times a second is plenty for a number people read.
-    const estimate = throttle(() => setEst(Math.round(engine.plan(target()).drop)), { wait: 250 })
+    const estimate = throttle(() => setEst(Math.round(engine.plan(target()).drop + engine.delay)), {
+      wait: 250,
+    })
     const tick = () => {
-      const now = engine.now,
-        at = engine.pos(now),
+      // What is heard now, not what is being played, so that the screen matches the music.
+      const now = engine.now - engine.delay
+      if (engine.mode === "lead" && now >= engine.dropAt) engine.arrive()
+      const at = engine.pos(now),
         t = engine.track,
-        r = barAt(t, t.rest[0])
+        r = barAt(t, t.rest[0]),
+        sounding = playing()
       move?.(at)
       setTime(clock(at))
       const front =
         engine.mode === "lead"
-          ? (now - engine.dropFrom) / (engine.dropAt - engine.dropFrom)
+          ? Math.max(0, now - engine.dropFrom) / (engine.dropAt - engine.dropFrom)
           : engine.mode === "drop"
-            ? ((now - engine.dropAt) / loopSec(t.drop)) % 1
+            ? (Math.max(0, now - engine.dropAt) / loopSec(t.drop)) % 1
             : 0
       const ring =
         engine.mode === "lead" || engine.mode === "drop"
@@ -137,7 +152,13 @@ export function Player(props: { tracks: Library["tracks"] }) {
               : 0
       root.style.setProperty("--front", front.toFixed(4))
       root.style.setProperty("--ring", Math.min(1, Math.max(0, ring)).toFixed(3))
-      if (engine.mode === "lead") setCount(Math.max(1, Math.ceil(engine.dropAt - now)))
+      if (engine.mode === "lead") root.style.setProperty("--wash", front.toFixed(4))
+      if (engine.mode === "drop") root.style.setProperty("--wash", "1")
+      const hits = sounding && !calm() ? beats(t, at) : [0, 0, 0, 0]
+      root.style.setProperty("--beat", (Math.max(...hits) ** 3).toFixed(2))
+      hits.forEach((hit, i) => root.style.setProperty(`--beat-${i + 1}`, hit.toFixed(2)))
+      if (engine.mode === "lead")
+        setCount(Math.min(promised, Math.max(1, Math.ceil(engine.dropAt - now))))
       else if (engine.mode === "rest" || engine.mode === "free") estimate()
       id = requestAnimationFrame(tick)
     }
@@ -324,14 +345,11 @@ export function Player(props: { tracks: Library["tracks"] }) {
                 <span class="absolute inset-0 grid place-items-center bg-black/60">
                   <Show when={loading() !== t} fallback={<Spinner class="size-6" />}>
                     <span class="flex h-5 items-end gap-[3px]" aria-hidden="true">
-                      <For each={[0, -0.35, -0.6, -0.2]}>
-                        {(d) => (
+                      <For each={[1, 2, 3, 4]}>
+                        {(beat) => (
                           <span
                             class="level h-5 w-[3px] bg-white"
-                            style={{
-                              "animation-delay": `${d}s`,
-                              "animation-play-state": playing() ? "running" : "paused",
-                            }}
+                            style={{ "--hit": `var(--beat-${beat})` }}
                           />
                         )}
                       </For>
@@ -365,7 +383,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
                     </Show>
                   }
                 >
-                  <span class="font-bold text-white">Plays after this set</span>
+                  <span class="swap font-bold text-white">Plays after this set</span>
                 </Show>
               </span>
             </ItemContent>
@@ -464,7 +482,12 @@ export function Player(props: { tracks: Library["tracks"] }) {
                           "h-10 text-[15px] text-sub",
                           o === order() && "font-bold text-white",
                         )}
-                        onClick={() => setOrder(o)}
+                        onClick={() =>
+                          reorder(rows, () => {
+                            setOrder(o)
+                            flush()
+                          })
+                        }
                       >
                         {ORDER[o]}
                       </DropdownMenuItem>
@@ -476,7 +499,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
           >
             Library
           </Title>
-          <div class="pt-2">
+          <div ref={rows} class="pt-2">
             <Tracks list={sorted()} none={null} />
           </div>
         </Show>
@@ -572,42 +595,43 @@ export function Player(props: { tracks: Library["tracks"] }) {
   )
 
   /** One face of the gym clock. Drawn twice: as is, and in black on orange up to the front. */
-  const Face = (p: { ink: string; soft: string }) => (
+  const Face = (p: { ink: string; soft: string; enter?: boolean }) => (
     <>
       <div class="absolute inset-x-0 top-[24%] bottom-[34%] grid place-items-center">
         <Show when={mode() === "lead"} fallback={null}>
-          <span class="numeral">{count()}</span>
+          <For each={[count()]}>
+            {(n) => <span class={cn("numeral", n <= 3 && "tick")}>{n}</span>}
+          </For>
         </Show>
       </div>
       <div class="absolute inset-x-0 bottom-0 h-[30%]">
-        <Ahead engine={engine} from={span()[0]} to={span()[1]} ink={p.ink} soft={p.soft} />
+        <Ahead
+          engine={engine}
+          from={span()[0]}
+          to={span()[1]}
+          ink={p.ink}
+          soft={p.soft}
+          enter={p.enter ?? false}
+        />
       </div>
     </>
   )
   const Clock = () => (
-    <div
-      class={cn(
-        "clock absolute inset-0",
-        mode() === "drop" ? "bg-played text-black" : "bg-[#121212] text-white",
-      )}
-    >
+    <div class={cn("clock absolute inset-0", mode() === "drop" ? "text-black" : "text-white")}>
       <Show
         when={mode() === "lead"}
         fallback={<Face ink="rgba(0,0,0,.35)" soft="rgba(0,0,0,.18)" />}
       >
-        <img
-          src={track().cover}
-          alt=""
-          class="absolute inset-0 size-full object-cover opacity-10"
-        />
-        <Face ink="#fff" soft="rgba(255,255,255,.45)" />
+        <Face ink="#fff" soft="rgba(255,255,255,.45)" enter />
       </Show>
-      <div class="front absolute inset-0 bg-played text-black" aria-hidden="true">
-        <Face ink="#000" soft="rgba(0,0,0,.5)" />
+      <div class="front absolute inset-0 text-black" aria-hidden="true">
+        <Face ink="#000" soft="rgba(0,0,0,.5)" enter />
       </div>
       <Show when={mode() === "drop"}>
         <div class="absolute inset-x-0 top-[24%] bottom-[34%] grid place-items-center">
-          <span class="numeral lift">Lift</span>
+          <span class="land">
+            <span class="numeral lift pulse block">Lift</span>
+          </span>
         </div>
       </Show>
       <span class="sr-only" role="timer">
@@ -633,6 +657,20 @@ export function Player(props: { tracks: Library["tracks"] }) {
         )}
       </For>
       <div class="absolute inset-x-0 bottom-0 h-56 bg-[linear-gradient(to_top,rgb(0_0_0/.82),rgb(0_0_0/.7)_45%,rgb(0_0_0/.5)_66%,rgb(0_0_0/.2)_84%,transparent)]" />
+      {/* Always there, so that a set can fade in and out over the cover. */}
+      <div
+        class={cn(
+          "absolute inset-0 bg-[#121212] transition-opacity ease-out",
+          live() ? "dim opacity-90 duration-0" : "soft opacity-0 duration-400",
+        )}
+      />
+      <div
+        class={cn(
+          // Only the fade may take time. The shape has to keep up with the clock.
+          "wash absolute inset-0 bg-played transition-opacity ease-out",
+          live() ? "opacity-100 duration-0" : "soft opacity-0 duration-400",
+        )}
+      />
       <Show when={live()}>
         <Clock />
       </Show>
@@ -681,6 +719,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
             engine={engine}
             track={track()}
             seekable={playing()}
+            enter={returning()}
             ref={(f) => {
               move = f
             }}
@@ -696,7 +735,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
             variant="onArt"
             size="touch"
             class={cn(
-              "absolute",
+              "absolute animate-appear",
               short()
                 ? "bottom-[160px] left-4"
                 : "bottom-[180px] left-1/2 -translate-x-1/2 wide:left-6 wide:translate-x-0",
@@ -725,15 +764,25 @@ export function Player(props: { tracks: Library["tracks"] }) {
       <Button
         variant={action().variant}
         size="action"
-        class={cn(short() ? "w-full flex-none" : "flex-1 wide:max-w-80")}
+        class={cn(
+          // Its colours swap at once with the label. A fade would pass through unreadable greys.
+          "transition-transform",
+          short() ? "w-full flex-none" : "flex-1 wide:w-[min(20rem,45%)] wide:flex-none",
+        )}
         disabled={idle() && loading() !== undefined}
         onClick={() => action().run()}
       >
         <Show when={!(idle() && loading())} fallback={<Spinner class="size-6" />}>
-          {action().label}
-          <Show when={!wide() && !short() && playing() && !live()}>
-            <span class="font-medium text-neutral-600 tabular-nums">drop in {est()} s</span>
-          </Show>
+          <For each={[action().label]}>
+            {(label) => (
+              <span class="swap flex items-center gap-[inherit]">
+                {label}
+                <Show when={!wide() && !short() && playing() && !live()}>
+                  <span class="font-medium text-neutral-600 tabular-nums">drop in {est()} s</span>
+                </Show>
+              </span>
+            )}
+          </For>
         </Show>
       </Button>
       <Show when={short() && playing() && !live()}>
@@ -790,10 +839,10 @@ export function Player(props: { tracks: Library["tracks"] }) {
         <Button
           variant={live() ? "onOrange" : "default"}
           size="touch"
-          class="relative"
+          class="relative transition-transform"
           onClick={() => action().run()}
         >
-          {action().label}
+          <For each={[action().label]}>{(label) => <span class="swap">{label}</span>}</For>
         </Button>
       </Show>
     </div>
@@ -842,7 +891,9 @@ export function Player(props: { tracks: Library["tracks"] }) {
           wide()
             ? "p-3"
             : cn(
-                "absolute inset-0 z-10 transition-transform duration-400 ease-out",
+                "absolute inset-0 z-10 transition-transform ease-out",
+                // Leaving is quicker than arriving.
+                open() ? "duration-400" : "duration-250",
                 !short() && "pt-[env(safe-area-inset-top)]",
                 !open() && "translate-y-full",
               ),

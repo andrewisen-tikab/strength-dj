@@ -88,6 +88,8 @@
   container-type: size;
 }
 .numeral {
+  /* Its own layer. Digits poke out of their box and could leave a speck behind as they change. */
+  will-change: transform;
   font-size: min(74cqw, 50cqh);
   line-height: 0.78;
   font-weight: 800;
@@ -98,24 +100,73 @@
   font-size: min(47cqw, 42cqh);
 }
 
-@keyframes level {
-  0%,
-  100% {
-    transform: scaleY(0.25);
+/* The set's orange. It keeps its last shape while it fades, so leaving doesn't cut to the cover. */
+.wash {
+  clip-path: inset(0 calc(100% - 100% * var(--wash, 0)) 0 0);
+}
+/* The countdown is read against this from its first frame, so it starts half dark. */
+.dim {
+  animation: dim 0.15s var(--ease-out);
+}
+@keyframes dim {
+  from {
+    opacity: 0.6;
   }
-  50% {
-    transform: scaleY(1);
+}
+/* Bars rise from their centre line. */
+.rise {
+  animation: rise 0.5s var(--ease-out);
+}
+@keyframes rise {
+  from {
+    transform: scaleY(0.4);
   }
+}
+/* The last seconds of the countdown, and the word on the drop. Never faded: they are read at once. */
+.tick {
+  animation: land 0.3s var(--ease-out);
+}
+.land {
+  --from: 1.3;
+  animation: land 0.45s var(--ease-out);
+}
+@keyframes land {
+  from {
+    transform: scale(var(--from, 1.12));
+  }
+}
+/* The frame loop writes --beat and --beat-1 to --beat-4 on the root element, 1 as a beat hits. */
+.pulse {
+  transform: scale(calc(1 + 0.05 * var(--beat, 0)));
 }
 .level {
   transform-origin: bottom;
-  animation: level 0.9s ease-in-out infinite;
+  transform: scaleY(calc(0.2 + 0.8 * var(--hit, 0)));
 }
+.swap {
+  animation: swap 0.2s var(--ease-out);
+}
+@keyframes swap {
+  from {
+    transform: translateY(0.35em);
+  }
+}
+
+/* Less movement: nothing slides or scales, but changes of state still fade. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     transition-duration: 0s !important;
     animation-duration: 0s !important;
+  }
+  .soft {
+    transition-duration: 0.2s !important;
+  }
+  .animate-appear {
+    animation-duration: 0.2s !important;
+  }
+  .animate-spin {
+    animation-duration: 2s !important;
   }
 }

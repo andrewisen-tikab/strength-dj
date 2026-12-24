@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 
-import { phraseSec, planLeadIn } from "../src/lead-in"
+import { beats, phraseSec, planLeadIn } from "../src/lead-in"
 
 // At 128 BPM a phrase lasts 7.5 seconds. Positions count from the start of the rest loop.
 const track = { bpm: 128, build: [40, 48] as const }
@@ -46,4 +46,16 @@ describe("planLeadIn", () => {
             expect(plan.drop - plan.join).toBeLessThanOrEqual(longest + 1e-6)
           }
   })
+})
+
+test("beats ring in turn through the bar, from the first beat of the track", () => {
+  const song = { bpm: 120, firstBeat: 0.25 }
+  for (const bar of [0, 7])
+    for (const beat of [0, 1, 2, 3]) {
+      const at = song.firstBeat + bar * 2 + beat * 0.5
+      const hits = beats(song, at + 0.01)
+      expect(hits.indexOf(Math.max(...hits))).toBe(beat)
+      expect(Math.max(...hits)).toBeGreaterThan(0.95)
+      expect(Math.max(...beats(song, at + 0.45))).toBeLessThan(0.25)
+    }
 })

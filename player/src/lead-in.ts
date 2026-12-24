@@ -11,6 +11,15 @@ export const barAt = (t: Tempo & { firstBeat: number }, bar: number) =>
 export const untilLine = (position: number, every: number) =>
   (every - (((position % every) + every) % every)) % every
 
+const BEATS = [0, 1, 2, 3] as const
+/** How hard each beat of the bar is still ringing: 1 as it hits, then down towards 0. */
+export function beats(track: Tempo & { firstBeat: number }, position: number) {
+  const beat = ((position - track.firstBeat) / barSec(track)) * BEATS.length
+  return BEATS.map((i) =>
+    Math.exp(-1.8 * ((BEATS.length - untilLine(beat - i, BEATS.length)) % BEATS.length)),
+  )
+}
+
 export type Plan = {
   /** Seconds until the build-up starts. */
   join: number
