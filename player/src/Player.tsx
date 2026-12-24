@@ -1,0 +1,873 @@
+import type { JSX } from "@solidjs/web"
+import { debounce, throttle } from "@tanstack/pacer"
+import { useQueryClient } from "@tanstack/solid-query"
+import { createMemo, createSignal, For, onSettled, Show, untrack } from "solid-js"
+
+import { Button } from "~/components/ui/button"
+import {
+  Drawer,
+  DrawerContent,
+  DrawerDescription,
+  DrawerFooter,
+  DrawerHeader,
+  DrawerTitle,
+} from "~/components/ui/drawer"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "~/components/ui/dropdown-menu"
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group"
+import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "~/components/ui/item"
+import { Slider } from "~/components/ui/slider"
+import { Spinner } from "~/components/ui/spinner"
+import { cn } from "~/lib/utils"
+
+import { Engine, type Mode } from "./engine"
+import {
+  Bars,
+  ChevronDown,
+  Library as LibraryIcon,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  Search as SearchIcon,
+  Sort,
+  Timer,
+  Undo2,
+  X,
+} from "./icons"
+import { length, phraseSec } from "./lead-in"
+import { allAudio, audioQuery } from "./queries"
+import { LEAD_IN, LeadInTarget, type Library, SortOrder, type Track } from "./schema"
+import { load, save } from "./storage"
+import { Ahead, Waveform } from "./wave"
+
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`
+const ORDER: Record<SortOrder, string> = {
+  added: "Date added",
+  title: "Title",
+  artist: "Artist",
+  bpm: "BPM",
+}
+/** Saves once the slider has settled, not on every step of a drag. */
+const saveTarget = debounce((seconds: number) => save("target", seconds), { wait: 250 })
+const TABS = [
+  ["library", "Library", LibraryIcon],
+  ["search", "Search", SearchIcon],
+  ["lead", "Lead-in", Timer],
+] as const
+type Tab = (typeof TABS)[number][0]
+
+const Title = (p: { children: JSX.Element; side?: JSX.Element }) => (
+  <div class="flex h-15 items-center justify-between px-4 pt-4">
+    <h1 class="text-[26px] leading-8 font-extrabold tracking-[-0.02em]">{p.children}</h1>
+    {p.side}
+  </div>
+)
+
+export function Player(props: { tracks: Library["tracks"] }) {
+  // The library is read once per visit, so this never changes.
+  const tracks = untrack(() => props.tracks)
+  const client = useQueryClient()
+  const [mode, setMode] = createSignal<Mode>("rest")
+  const [track, setTrack] = createSignal<Track>(tracks[0])
+  const [next, setNext] = createSignal<{ track: Track; audio?: AudioBuffer } | undefined>(undefined)
+  const [open, setOpen] = createSignal(false)
+  const [tab, setTab] = createSignal<Tab>("library")
+  const [sheet, setSheet] = createSignal(false)
+  const [target, setTargetValue] = createSignal(load("target", LeadInTarget, LEAD_IN.fallback))
+  const [query, setQuery] = createSignal("")
+  const [order, setOrder] = createSignal<SortOrder>("added")
+  const [loading, setLoading] = createSignal<Track | undefined>(undefined)
+  const [failed, setFailed] = createSignal<Track | undefined>(undefined)
+  const [count, setCount] = createSignal(0)
+  const [time, setTime] = createSignal("0:30")
+  const [est, setEst] = createSignal(30)
+  const [playing, setPlaying] = createSignal(false)
+  const [span, setSpan] = createSignal<readonly [number, number]>([0, 1])
+  const wideQuery = matchMedia("(min-width: 56rem) and (min-height: 32rem)"),
+    shortQuery = matchMedia("(orientation: landscape) and (max-height: 32rem)")
+  const [wide, setWide] = createSignal(wideQuery.matches)
+  const [short, setShort] = createSignal(shortQuery.matches)
+  let root!: HTMLDivElement
+  let move: ((s: number) => void) | undefined
+  const loopSec = (p: readonly [number, number]) => (p[1] - p[0]) * phraseSec(engine.track)
+  const engine = new Engine(tracks[0], () => {
+    if (engine.mode === "lead") setSpan([engine.dropFrom, engine.dropAt])
+    if (engine.mode === "drop") setSpan([engine.dropAt, engine.dropAt + loopSec(engine.track.drop)])
+    setMode(engine.mode)
+    setTrack(engine.track)
+    setPlaying(engine.mode !== "paused")
+  })
+  if (import.meta.env.DEV) Object.assign(window, { engine })
+
+  onSettled(() => {
+    let id = 0
+    const sized = () => {
+      setWide(wideQuery.matches)
+      setShort(shortQuery.matches)
+    }
+    wideQuery.addEventListener("change", sized)
+    shortQuery.addEventListener("change", sized)
+    // Four times a second is plenty for a number people read.
+    const estimate = throttle(() => setEst(Math.round(engine.plan(target()).drop)), { wait: 250 })
+    const tick = () => {
+      const now = engine.now,
+        at = engine.pos(now),
+        t = engine.track,
+        r = t.rest[0] * phraseSec(t)
+      move?.(at)
+      setTime(clock(at))
+      const front =
+        engine.mode === "lead"
+          ? (now - engine.dropFrom) / (engine.dropAt - engine.dropFrom)
+          : engine.mode === "drop"
+            ? ((now - engine.dropAt) / loopSec(t.drop)) % 1
+            : 0
+      const ring =
+        engine.mode === "lead" || engine.mode === "drop"
+          ? front
+          : engine.mode === "rest"
+            ? (at - r) / loopSec(t.rest)
+            : engine.mode === "free"
+              ? at / length(t)
+              : 0
+      root.style.setProperty("--front", front.toFixed(4))
+      root.style.setProperty("--ring", Math.min(1, Math.max(0, ring)).toFixed(3))
+      if (engine.mode === "lead") setCount(Math.max(1, Math.ceil(engine.dropAt - now)))
+      else if (engine.mode === "rest" || engine.mode === "free") estimate()
+      id = requestAnimationFrame(tick)
+    }
+    untrack(tick)
+    return () => {
+      wideQuery.removeEventListener("change", sized)
+      shortQuery.removeEventListener("change", sized)
+      cancelAnimationFrame(id)
+    }
+  })
+
+  const setTarget = (v: number) => {
+    const x = Math.min(LEAD_IN.max, Math.max(LEAD_IN.min, v))
+    setTargetValue(x)
+    saveTarget(x)
+  }
+  const live = () => mode() === "lead" || mode() === "drop"
+  const idle = () => !playing() && mode() !== "paused"
+  let wanted: Track | undefined
+  /** Downloads a track, dropping any download that a newer pick has replaced. */
+  const fetchAudio = async (t: Track) => {
+    wanted = t
+    setFailed(undefined)
+    setLoading(t)
+    await client.cancelQueries(allAudio)
+    try {
+      const audio = await client.query(audioQuery(t))
+      return wanted === t ? audio : undefined
+    } catch {
+      if (wanted === t) setFailed(t)
+      return undefined
+    } finally {
+      if (wanted === t) setLoading(undefined)
+    }
+  }
+  const start = async (t: Track, show: boolean) => {
+    engine.unlock()
+    const audio = await fetchAudio(t)
+    if (!audio) return
+    // A set may have started during the download. Never interrupt it.
+    if (live()) {
+      setNext({ track: t, audio })
+      return
+    }
+    engine.play(t, audio)
+    if (show) setOpen(true)
+  }
+  const queue = async (t: Track) => {
+    setNext({ track: t })
+    const audio = await fetchAudio(t)
+    // By now it may have been swapped, taken back, or started.
+    if (next()?.track !== t) return
+    setNext(audio && { track: t, audio })
+  }
+  /** Leaves the lead-in or set, for the next track if one was picked. */
+  const leave = (stay: () => void) => {
+    const n = next()
+    setNext(undefined)
+    if (n?.audio) engine.play(n.track, n.audio)
+    else {
+      stay()
+      if (n) void start(n.track, false)
+    }
+  }
+  const pick = (t: Track) => {
+    if (live()) {
+      if (t === track() || t === next()?.track) setNext(undefined)
+      else void queue(t)
+      return
+    }
+    if (t === track() && playing()) {
+      setOpen(true)
+      return
+    }
+    void start(t, true)
+  }
+  const toggle = () => {
+    if (idle()) void start(track(), false)
+    else if (mode() === "paused") engine.resume()
+    else engine.pause()
+  }
+  const action = createMemo(() => {
+    if (idle())
+      return { label: "Play", variant: "default" as const, run: () => void start(track(), false) }
+    switch (mode()) {
+      case "lead":
+        return {
+          label: "Cancel",
+          variant: "secondary" as const,
+          run: () => leave(() => engine.cancel()),
+        }
+      case "drop":
+        return {
+          label: "Start rest",
+          variant: "default" as const,
+          run: () => leave(() => engine.startRest()),
+        }
+      case "paused":
+        return { label: "Resume", variant: "default" as const, run: () => engine.resume() }
+      case "rest":
+      case "free":
+        return { label: "Start set", variant: "default" as const, run: () => engine.lead(target()) }
+    }
+  })
+  const state = () =>
+    idle()
+      ? "Ready"
+      : {
+          rest: "Rest loop",
+          free: "Playing from here",
+          lead: "Lead-in",
+          drop: "Set",
+          paused: "Paused",
+        }[mode()]
+  const sorted = createMemo(() => {
+    const o = order()
+    return o === "added"
+      ? tracks
+      : tracks.toSorted((a, b) => (o === "bpm" ? a.bpm - b.bpm : a[o].localeCompare(b[o])))
+  })
+  const found = createMemo(() => {
+    const q = query().trim().toLowerCase()
+    return tracks.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(q))
+  })
+  const artists = [...Map.groupBy(tracks, (t) => t.artist)].toSorted(([a], [b]) =>
+    a.localeCompare(b),
+  )
+
+  /** White play circle; the orange ring is how much of the loop has played. */
+  const PlayCircle = (p: { class: string; onOrange?: boolean }) => (
+    <button
+      type="button"
+      aria-label={playing() ? "Pause" : "Play"}
+      disabled={idle() && loading() !== undefined}
+      onClick={toggle}
+      class={cn(
+        "relative grid shrink-0 place-items-center rounded-full transition-transform outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-95",
+        p.class,
+      )}
+    >
+      <svg
+        class="absolute inset-0 size-full -rotate-90"
+        viewBox="0 0 48 48"
+        fill="none"
+        stroke-width="4"
+        aria-hidden="true"
+      >
+        <circle cx="24" cy="24" r="22" class={p.onOrange ? "stroke-black/25" : "stroke-white/20"} />
+        <circle
+          cx="24"
+          cy="24"
+          r="22"
+          pathLength="100"
+          class={cn("ring", p.onOrange ? "stroke-black" : "stroke-played")}
+        />
+      </svg>
+      <span class="grid size-[80%] place-items-center rounded-full bg-white text-black hover:bg-neutral-200">
+        <Show when={!(idle() && loading())} fallback={<Spinner class="size-1/2" />}>
+          <Show when={playing()} fallback={<Play class="ml-[6%] size-1/2" />}>
+            <Pause class="size-1/2" />
+          </Show>
+        </Show>
+      </span>
+    </button>
+  )
+  const Tracks = (p: { list: Track[]; none: JSX.Element }) => (
+    <For each={p.list} fallback={p.none}>
+      {(t) => {
+        const on = () => t === track() && !idle()
+        return (
+          <Item
+            as="button"
+            type="button"
+            class={cn(
+              "w-full flex-nowrap gap-3 rounded-none border-0 px-4 py-2 text-left hover:bg-white/5 focus-visible:ring-inset active:bg-white/10",
+              on() && wide() && "bg-white/8",
+            )}
+            aria-current={on() ? "true" : undefined}
+            onClick={() => pick(t)}
+          >
+            <ItemMedia variant="image" class="relative size-16 rounded-[5px]">
+              <img src={t.thumb} alt="" width="64" height="64" />
+              <Show when={on() || loading() === t}>
+                <span class="absolute inset-0 grid place-items-center bg-black/60">
+                  <Show when={loading() !== t} fallback={<Spinner class="size-6" />}>
+                    <span class="flex h-5 items-end gap-[3px]" aria-hidden="true">
+                      <For each={[0, -0.35, -0.6, -0.2]}>
+                        {(d) => (
+                          <span
+                            class="level h-5 w-[3px] bg-white"
+                            style={{
+                              "animation-delay": `${d}s`,
+                              "animation-play-state": playing() ? "running" : "paused",
+                            }}
+                          />
+                        )}
+                      </For>
+                    </span>
+                  </Show>
+                </span>
+              </Show>
+            </ItemMedia>
+            <ItemContent class="min-w-0 gap-0">
+              <ItemTitle class="block w-full truncate text-[15px] leading-[21px] font-bold">
+                {t.title}
+              </ItemTitle>
+              <ItemDescription class="truncate text-[15px] leading-[21px] text-sub">
+                {t.artist}
+              </ItemDescription>
+              <span class="flex items-center gap-1.5 text-[13px] leading-[21px] text-sub tabular-nums">
+                <Show
+                  when={t === next()?.track}
+                  fallback={
+                    <Show
+                      when={t === failed()}
+                      fallback={
+                        <>
+                          {clock(length(t))}
+                          <span aria-hidden="true">·</span>
+                          {t.bpm} BPM
+                        </>
+                      }
+                    >
+                      <span class="font-bold text-white">Couldn’t load. Tap to try again</span>
+                    </Show>
+                  }
+                >
+                  <span class="font-bold text-white">Plays after this set</span>
+                </Show>
+              </span>
+            </ItemContent>
+          </Item>
+        )
+      }}
+    </For>
+  )
+  const LeadIn = () => (
+    <div class="px-4">
+      <div class="flex items-center justify-between py-6">
+        <Button
+          variant="secondary"
+          size="icon-touch"
+          class="size-14"
+          aria-label="Five seconds less"
+          disabled={target() <= LEAD_IN.min}
+          onClick={() => setTarget(target() - LEAD_IN.step)}
+        >
+          <Minus />
+        </Button>
+        <p class="flex items-baseline gap-1.5">
+          <span class="text-[88px] leading-none font-extrabold tracking-[-0.04em] tabular-nums">
+            {target()}
+          </span>
+          <span class="text-lg font-bold text-sub">s</span>
+        </p>
+        <Button
+          variant="secondary"
+          size="icon-touch"
+          class="size-14"
+          aria-label="Five seconds more"
+          disabled={target() >= LEAD_IN.max}
+          onClick={() => setTarget(target() + LEAD_IN.step)}
+        >
+          <Plus />
+        </Button>
+      </div>
+      <Slider
+        class="py-4"
+        thumbLabels={["Lead-in in seconds"]}
+        min={LEAD_IN.min}
+        max={LEAD_IN.max}
+        step={LEAD_IN.step}
+        value={[target()]}
+        onValueChange={([v]: number[]) => {
+          if (v !== undefined) setTarget(v)
+        }}
+      />
+      <div class="flex justify-between text-[13px] text-sub tabular-nums">
+        <span>{LEAD_IN.min} s</span>
+        <span>{LEAD_IN.max} s</span>
+      </div>
+    </div>
+  )
+  const Browse = () => (
+    <section aria-label="Browse" class="flex h-full min-h-0 flex-col pt-[env(safe-area-inset-top)]">
+      <Show when={wide()}>
+        <nav class="flex gap-6 border-b px-4 pt-3" aria-label="Sections">
+          <For each={TABS}>
+            {([id, name]) => (
+              <button
+                type="button"
+                aria-current={tab() === id ? "page" : undefined}
+                class={cn(
+                  "-mb-px h-11 border-b-2 text-[15px] font-bold outline-none focus-visible:outline-2 focus-visible:outline-white",
+                  tab() === id ? "border-white" : "border-transparent text-sub hover:text-white",
+                )}
+                onClick={() => setTab(id)}
+              >
+                {name}
+              </button>
+            )}
+          </For>
+        </nav>
+      </Show>
+      <div
+        class={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", wide() ? "pb-4" : "pb-24")}
+      >
+        <Show when={tab() === "library"}>
+          <Title
+            side={
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  class="-mr-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-[15px] text-sub outline-none hover:text-white focus-visible:outline-2 focus-visible:outline-white [&_svg]:size-4"
+                  aria-label={`Sort by ${ORDER[order()]}`}
+                >
+                  {ORDER[order()]}
+                  <Sort />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent class="dark min-w-44">
+                  <For each={SortOrder.options}>
+                    {(o) => (
+                      <DropdownMenuItem
+                        class={cn(
+                          "h-10 text-[15px] text-sub",
+                          o === order() && "font-bold text-white",
+                        )}
+                        onClick={() => setOrder(o)}
+                      >
+                        {ORDER[o]}
+                      </DropdownMenuItem>
+                    )}
+                  </For>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            }
+          >
+            Library
+          </Title>
+          <div class="pt-2">
+            <Tracks list={sorted()} none={null} />
+          </div>
+        </Show>
+        <Show when={tab() === "search"}>
+          <Title>Search</Title>
+          <InputGroup class="mx-4 mt-3 mb-3 h-11 w-auto rounded-md border-0 bg-secondary dark:bg-secondary">
+            <InputGroupAddon>
+              <SearchIcon class="size-5" />
+            </InputGroupAddon>
+            <InputGroupInput
+              type="search"
+              aria-label="Search tracks"
+              placeholder="Title or artist"
+              class="text-base md:text-base"
+              value={query()}
+              onValueChange={(v: string) => setQuery(v)}
+            />
+            <Show when={query()}>
+              <InputGroupAddon align="inline-end">
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  class="-mr-2 grid size-11 place-items-center rounded-full text-sub outline-none hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white"
+                  onClick={() => setQuery("")}
+                >
+                  <X class="size-5" />
+                </button>
+              </InputGroupAddon>
+            </Show>
+          </InputGroup>
+          <Show
+            when={query().trim()}
+            fallback={
+              <>
+                <h2 class="px-4 pt-3 pb-1 text-[17px] font-bold">Artists</h2>
+                <For each={artists}>
+                  {([a, own]) => (
+                    <button
+                      type="button"
+                      class="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
+                      onClick={() => setQuery(a)}
+                    >
+                      <img
+                        src={own.at(-1)?.thumb}
+                        alt=""
+                        class="size-14 rounded-full object-cover"
+                      />
+                      <span class="min-w-0">
+                        <span class="block truncate text-[15px] leading-[21px] font-bold">{a}</span>
+                        <span class="block text-[13px] leading-[21px] text-sub">
+                          {own.length} {own.length === 1 ? "track" : "tracks"}
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                </For>
+              </>
+            }
+          >
+            <Tracks
+              list={found()}
+              none={
+                <div class="px-4 pt-6">
+                  <p class="text-[17px] font-bold">Nothing matches “{query().trim()}”</p>
+                  <p class="mt-1 text-[15px] text-sub">
+                    Check the spelling, or search for part of the title.
+                  </p>
+                </div>
+              }
+            />
+          </Show>
+        </Show>
+        <Show when={tab() === "lead"}>
+          <Title>Lead-in</Title>
+          <p class="px-4 pt-2 text-[15px] leading-[22px] text-sub">
+            Time from Start set to the drop, for every track.
+          </p>
+          <LeadIn />
+          <Show when={!idle() && !live()}>
+            <div class="mx-4 mt-8 flex items-center gap-3 border-t pt-4">
+              <img src={track().thumb} alt="" class="size-12 rounded-[5px]" />
+              <p class="text-[15px] leading-[21px] text-sub">
+                <span class="font-bold text-white">{track().title}</span>
+                <br />
+                Start set now and the drop lands in {est()} s
+              </p>
+            </div>
+          </Show>
+        </Show>
+      </div>
+    </section>
+  )
+
+  /** One face of the gym clock. Drawn twice: as is, and in black on orange up to the front. */
+  const Face = (p: { ink: string; soft: string }) => (
+    <>
+      <div class="absolute inset-x-0 top-[24%] bottom-[34%] grid place-items-center">
+        <Show when={mode() === "lead"} fallback={null}>
+          <span class="numeral">{count()}</span>
+        </Show>
+      </div>
+      <div class="absolute inset-x-0 bottom-0 h-[30%]">
+        <Ahead engine={engine} from={span()[0]} to={span()[1]} ink={p.ink} soft={p.soft} />
+      </div>
+    </>
+  )
+  const Clock = () => (
+    <div
+      class={cn(
+        "clock absolute inset-0",
+        mode() === "drop" ? "bg-played text-black" : "bg-[#121212] text-white",
+      )}
+    >
+      <Show
+        when={mode() === "lead"}
+        fallback={<Face ink="rgba(0,0,0,.35)" soft="rgba(0,0,0,.18)" />}
+      >
+        <img
+          src={track().cover}
+          alt=""
+          class="absolute inset-0 size-full object-cover opacity-10"
+        />
+        <Face ink="#fff" soft="rgba(255,255,255,.45)" />
+      </Show>
+      <div class="front absolute inset-0 bg-played text-black" aria-hidden="true">
+        <Face ink="#000" soft="rgba(0,0,0,.5)" />
+      </div>
+      <Show when={mode() === "drop"}>
+        <div class="absolute inset-x-0 top-[24%] bottom-[34%] grid place-items-center">
+          <span class="numeral lift">Lift</span>
+        </div>
+      </Show>
+      <span class="sr-only" role="timer">
+        {mode() === "lead" ? `${count()} seconds to the drop` : "Set"}
+      </span>
+    </div>
+  )
+  const Card = () => (
+    <section
+      aria-label="Now playing"
+      class={cn(
+        "relative min-h-0 flex-1 overflow-hidden rounded-[20px] bg-card",
+        short() && "rounded-l-none",
+      )}
+    >
+      <For each={[track()]}>
+        {(t) => (
+          <img
+            src={t.cover}
+            alt=""
+            class={"absolute inset-0 size-full animate-appear object-cover"}
+          />
+        )}
+      </For>
+      <div class="absolute inset-x-0 bottom-0 h-56 bg-[linear-gradient(to_top,rgb(0_0_0/.82),rgb(0_0_0/.7)_45%,rgb(0_0_0/.5)_66%,rgb(0_0_0/.2)_84%,transparent)]" />
+      <Show when={live()}>
+        <Clock />
+      </Show>
+      <div class="absolute top-4 right-4 left-[max(1rem,env(safe-area-inset-left))] flex items-start justify-between gap-6 wide:top-6 wide:right-6 wide:left-6">
+        <div class="min-w-0 pl-[.5em] text-[17px] wide:text-2xl">
+          <h1 class="line-clamp-3 font-bold">
+            <span class="label text-white">{track().title}</span>
+          </h1>
+          <p class="font-bold">
+            <span class="label text-[#b8b8b8]">{track().artist}</span>
+          </p>
+          <p class="mt-1 text-[15px]">
+            <span class="label text-[#b8b8b8]">
+              <Bars class="mr-2 inline size-4 align-[-2px]" />
+              {next() ? `Next: ${next()?.track.title}` : state()}
+            </span>
+          </p>
+        </div>
+        <Show when={!wide()}>
+          <div class="flex shrink-0 flex-col items-center gap-3">
+            <Button
+              variant="onArt"
+              size="icon-touch"
+              aria-label="Show library"
+              onClick={() => setOpen(false)}
+            >
+              <ChevronDown class="size-6" />
+            </Button>
+            <Show when={!live()}>
+              <Button
+                variant="onArt"
+                size="icon-touch"
+                class="flex-col gap-0 text-[11px] leading-3 font-bold tabular-nums"
+                aria-label={`Lead-in, ${target()} seconds`}
+                onClick={() => setSheet(true)}
+              >
+                <Timer class="size-[18px]" />
+                {target()} s
+              </Button>
+            </Show>
+          </div>
+        </Show>
+      </div>
+      <Show when={!live()}>
+        <div class={cn("absolute inset-x-0", short() ? "bottom-3" : "bottom-7")}>
+          <Waveform
+            engine={engine}
+            track={track()}
+            seekable={playing()}
+            ref={(f) => {
+              move = f
+            }}
+          />
+          <span class="pointer-events-none absolute top-[94px] left-1/2 flex h-[22px] -translate-x-1/2 -translate-y-1/2 items-center gap-2 bg-black px-2 text-[13px] font-bold tabular-nums">
+            {time()}
+            <span class="h-3 w-px bg-white/30" />
+            <span class="text-[#a0a0a0]">{clock(length(track()))}</span>
+          </span>
+        </div>
+        <Show when={mode() === "free" && playing()}>
+          <Button
+            variant="onArt"
+            size="touch"
+            class={cn(
+              "absolute",
+              short()
+                ? "bottom-[160px] left-4"
+                : "bottom-[180px] left-1/2 -translate-x-1/2 wide:left-6 wide:translate-x-0",
+            )}
+            onClick={() => engine.back()}
+          >
+            <Undo2 />
+            Back to rest loop
+          </Button>
+        </Show>
+      </Show>
+    </section>
+  )
+  const Controls = () => (
+    <div
+      class={cn(
+        "flex shrink-0 items-center gap-3",
+        short()
+          ? "w-[calc(13rem+env(safe-area-inset-right))] flex-col justify-center pr-[max(1rem,env(safe-area-inset-right))] pl-4"
+          : "px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] wide:px-1 wide:pt-3 wide:pb-0",
+      )}
+    >
+      <Show when={playing()}>
+        <PlayCircle class="size-16" />
+      </Show>
+      <Button
+        variant={action().variant}
+        size="action"
+        class={cn(short() ? "w-full flex-none" : "flex-1 wide:max-w-80")}
+        disabled={idle() && loading() !== undefined}
+        onClick={() => action().run()}
+      >
+        <Show when={!(idle() && loading())} fallback={<Spinner class="size-6" />}>
+          {action().label}
+          <Show when={!wide() && !short() && playing() && !live()}>
+            <span class="font-medium text-neutral-600 tabular-nums">drop in {est()} s</span>
+          </Show>
+        </Show>
+      </Button>
+      <Show when={short() && playing() && !live()}>
+        <p class="text-[15px] text-sub tabular-nums">
+          Drop in <span class="font-bold text-white">{est()} s</span>
+        </p>
+      </Show>
+      <Show when={wide() && playing()}>
+        <p class="ml-2 text-[15px] text-sub tabular-nums">
+          {live() ? (
+            "Pick the next track any time"
+          ) : (
+            <>
+              The drop lands <span class="font-bold text-white">{est()} s</span> after Start set
+            </>
+          )}
+        </p>
+      </Show>
+    </div>
+  )
+  const Mini = () => (
+    <div
+      class={cn(
+        "absolute inset-x-2 bottom-[calc(100%+0.375rem)] flex h-16 items-center gap-3 overflow-hidden rounded-full pr-2.5 pl-2.5 shadow-[0_8px_24px_rgb(0_0_0/.5)] ring-1 ring-white/15 ring-inset",
+        live() ? "bg-played text-black" : "bg-[#262626]",
+      )}
+    >
+      <Show when={!live()}>
+        <span
+          class="absolute inset-0 opacity-35"
+          style={{ background: `linear-gradient(90deg, ${track().color}, transparent 60%)` }}
+        />
+      </Show>
+      <PlayCircle class="size-11" onOrange={live()} />
+      <button
+        type="button"
+        class="relative min-w-0 flex-1 self-stretch rounded-lg text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
+        aria-label={`Open ${track().title}`}
+        onClick={() => setOpen(true)}
+      >
+        <span class="block truncate text-[15px] leading-5 font-bold tabular-nums">
+          {mode() === "lead" ? `Drop in ${count()} s` : track().title}
+        </span>
+        <span
+          class={cn(
+            "block truncate text-[15px] leading-5",
+            live() ? "text-black" : "text-[#c4c4c4]",
+          )}
+        >
+          {live() ? (next() ? `Next: ${next()?.track.title}` : track().title) : track().artist}
+        </span>
+      </button>
+      <Show when={!idle()}>
+        <Button
+          variant={live() ? "onOrange" : "default"}
+          size="touch"
+          class="relative"
+          onClick={() => action().run()}
+        >
+          {action().label}
+        </Button>
+      </Show>
+    </div>
+  )
+
+  return (
+    <div
+      ref={root}
+      class={cn(
+        "dark relative h-full overflow-hidden bg-background text-foreground select-none",
+        wide() && "grid grid-cols-[minmax(360px,420px)_1fr]",
+      )}
+    >
+      <div class="flex h-full min-h-0 flex-col" inert={!wide() && open()}>
+        <div class="min-h-0 flex-1">
+          <Browse />
+        </div>
+        <Show when={!wide()}>
+          <div class="relative shrink-0 bg-background pb-[env(safe-area-inset-bottom)]">
+            <Mini />
+            <nav class="grid h-14 grid-cols-3" aria-label="Sections">
+              <For each={TABS}>
+                {([id, name, Icon]) => (
+                  <button
+                    type="button"
+                    aria-current={tab() === id ? "page" : undefined}
+                    class={cn(
+                      "flex flex-col items-center justify-center gap-0.5 rounded-lg text-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current [&_svg]:size-6",
+                      tab() === id ? "font-bold text-white" : "text-sub",
+                    )}
+                    onClick={() => setTab(id)}
+                  >
+                    <Icon />
+                    {name}
+                  </button>
+                )}
+              </For>
+            </nav>
+          </div>
+        </Show>
+      </div>
+      <main
+        class={cn(
+          "flex h-full min-h-0 bg-background",
+          short() ? "flex-row" : "flex-col",
+          wide()
+            ? "p-3"
+            : cn(
+                "absolute inset-0 z-10 transition-transform duration-400 ease-out",
+                !short() && "pt-[env(safe-area-inset-top)]",
+                !open() && "translate-y-full",
+              ),
+        )}
+        inert={!wide() && !open()}
+      >
+        <Card />
+        <Controls />
+      </main>
+      <Drawer open={sheet()} onOpenChange={(o: boolean) => setSheet(o)}>
+        <DrawerContent class="dark mx-auto max-w-lg text-foreground">
+          <DrawerHeader>
+            <DrawerTitle class="text-lg font-bold">Lead-in</DrawerTitle>
+            <DrawerDescription class="text-[15px]">
+              Time from Start set to the drop, for every track.
+            </DrawerDescription>
+          </DrawerHeader>
+          <LeadIn />
+          <DrawerFooter>
+            <Button size="action" onClick={() => setSheet(false)}>
+              Done
+            </Button>
+          </DrawerFooter>
+        </DrawerContent>
+      </Drawer>
+    </div>
+  )
+}

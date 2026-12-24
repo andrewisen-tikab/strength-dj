@@ -1,0 +1,44 @@
+# bun fmt, bun lint, bun check and bun test all read this file.
+
+[fmt]
+printWidth = 100
+semi = false
+sortImports = true
+sortPackageJson = true
+ignorePatterns = ["public/library.json"]
+
+[fmt.sortTailwindcss]
+stylesheet = "./src/index.css"
+
+[lint]
+typeAware = true
+maxWarnings = 0
+ignorePatterns = ["dist/"]
+
+[lint.categories]
+correctness = "error"
+suspicious = "error"
+
+# Outside data is `unknown` until a Zod schema has parsed it. These rules hold that line.
+[lint.rules]
+"@typescript-eslint/no-explicit-any" = "error"
+"@typescript-eslint/no-unsafe-argument" = "error"
+"@typescript-eslint/no-unsafe-assignment" = "error"
+"@typescript-eslint/no-unsafe-call" = "error"
+"@typescript-eslint/no-unsafe-member-access" = "error"
+"@typescript-eslint/no-unsafe-return" = "error"
+"@typescript-eslint/no-unsafe-type-assertion" = "error"
+"@typescript-eslint/no-non-null-assertion" = "error"
+"@typescript-eslint/use-unknown-in-catch-callback-variable" = "error"
+"@typescript-eslint/no-floating-promises" = "error"
+"@typescript-eslint/switch-exhaustiveness-check" = "error"
+# Solid assigns `ref` variables itself, and style sheets are imported for their effect.
+"no-unassigned-vars" = "off"
+"import/no-unassigned-import" = "off"
+# The type checker does this better (noImplicitReturns).
+"@typescript-eslint/consistent-return" = "off"
+
+# Copied from solid-ui, so kept close to the original.
+[[lint.overrides]]
+files = ["src/components/ui/**"]
+rules = { "@typescript-eslint/no-unsafe-assignment" = "off", "@typescript-eslint/no-unsafe-return" = "off", "@typescript-eslint/no-unsafe-type-assertion" = "off", "@typescript-eslint/no-unnecessary-type-assertion" = "off" }

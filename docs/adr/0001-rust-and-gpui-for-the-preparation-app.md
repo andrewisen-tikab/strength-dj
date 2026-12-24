@@ -1,6 +1,6 @@
 # Rust and GPUI for the Preparation App
 
-The Preparation App is built in Rust with GPUI, while the Player is a static React app. Tauri with a React interface would have let both apps share the same playback code, but experimenting with Rust is a goal of this project in its own right, so we chose GPUI anyway.
+The Preparation App is built in Rust with GPUI, while the Player is a static SolidJS app. Tauri with a web interface would have let both apps share the same playback code, but experimenting with Rust is a goal of this project in its own right, so we chose GPUI anyway.
 
 ## Consequences
 

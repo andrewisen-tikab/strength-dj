@@ -1,6 +1,6 @@
 # Strength DJ
 
-**Status:** Design agreed, not yet built\
+**Status:** Player in progress in `player/`, with invented tracks. Preparation App not started in this repository\
 **Last updated:** 2026-12-24
 
 Terms in bold are defined in [GLOSSARY.md](GLOSSARY.md).
@@ -73,8 +73,14 @@ and the track collection with waveform previews below. See the
 
 ## 5. Player
 
-A static React + Vite app, used in Safari on an iPhone. It has no server-side
-code.
+A static SolidJS + Vite app in `player/`, used in Safari on an iPhone. It has no
+server-side code.
+
+- Bun is the package manager, formatter, linter, type checker and test runner.
+- Zod schemas define all outside data: the library file, saved settings and
+  anything added later. It is `unknown` until a schema has parsed it.
+- TanStack Query loads the library and the audio. TanStack Pacer spaces out saving
+  and the drop estimate.
 
 ### Controls
 
@@ -147,7 +153,10 @@ cannot disturb a lift.
 
 ## 9. Left to implementation
 
-- The export format for track data and waveforms.
+- The final export format. `player/src/schema.ts` holds a first version, which the
+  **Preparation App** can write as `library.json`. It counts in whole **Phrases**
+  from the first beat, so it still needs the time of that beat and parts that start
+  on any bar.
 - Rust libraries for decoding, playback and BPM detection. Check maintenance,
   licensing and MP3 support before choosing.
 - Keeping marker positions aligned between the Mac and Safari, since MP3 decoders

@@ -1,0 +1,235 @@
+import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js"
+
+import type { Engine } from "./engine"
+import { length, phraseSec } from "./lead-in"
+import type { Track } from "./schema"
+
+const STEP = 3,
+  UP = 66,
+  LOW = 40,
+  HEAD = 28
+const level = (t: Track, sec: number) => {
+  const p = t.peaks
+  return (
+    ((p[Math.min(p.length - 1, Math.max(0, Math.floor((sec / length(t)) * p.length)))] ?? 0) /
+      100) **
+    0.85
+  )
+}
+const PARTS = [
+  ["rest", "Rest loop"],
+  ["build", "Build-up"],
+  ["drop", "Drop"],
+] as const
+
+function paint(canvas: HTMLCanvasElement, t: Track, PX: number, upper: string, lower: string) {
+  const dpr = Math.min(2, devicePixelRatio || 1),
+    g = canvas.getContext("2d"),
+    p = t.peaks,
+    n = Math.floor(PX / STEP)
+  if (!g) return
+  canvas.width = PX * dpr
+  canvas.height = (UP + LOW) * dpr
+  g.scale(dpr, dpr)
+  for (let i = 0; i < n; i++) {
+    // Mostly the average, so the track keeps its outline, with some of the peak for texture.
+    const part = p.slice(
+      Math.floor((i / n) * p.length),
+      Math.max(Math.floor((i / n) * p.length) + 1, Math.floor(((i + 1) / n) * p.length)),
+    )
+    const v =
+      ((0.6 * part.reduce((a, b) => a + b, 0)) / part.length + 0.4 * Math.max(...part)) / 100
+    g.fillStyle = upper
+    const y = Math.max(2, v * (UP - 1))
+    g.fillRect(i * STEP, UP - 1 - y, 2, y)
+    g.fillStyle = lower
+    g.fillRect(i * STEP, UP, 2, Math.max(1, v * LOW))
+  }
+}
+
+/** Scrolls under a fixed playhead: orange is played, white is still to come. */
+export function Waveform(props: {
+  engine: Engine
+  track: Track
+  seekable: boolean
+  ref: (move: (sec: number) => void) => void
+}) {
+  let past!: HTMLCanvasElement,
+    ahead!: HTMLCanvasElement,
+    marks!: HTMLDivElement,
+    box!: HTMLDivElement
+  const [PX, setPX] = createSignal(620)
+  let x0 = 0,
+    start = 0,
+    drag = 0,
+    down = false,
+    moved = false
+  const place = (sec: number) => {
+    const half = (box?.clientWidth ?? 390) / 2
+    start = sec
+    const x =
+      ((down ? sec - (drag / PX()) * length(props.track) : sec) / length(props.track)) * PX()
+    past.style.transform = marks.style.transform = `translate3d(${half - x}px,0,0)`
+    ahead.style.transform = `translate3d(${-x}px,0,0)`
+  }
+  props.ref((s) => {
+    if (!down) place(s)
+  })
+  onSettled(() => {
+    const o = new ResizeObserver(() => setPX(Math.max(620, Math.round(box.clientWidth * 1.6))))
+    o.observe(box)
+    return () => o.disconnect()
+  })
+  createEffect(
+    () => [props.track, PX()] as const,
+    ([t, px]) => {
+      paint(past, t, px, "#ff5500", "rgba(255,170,128,.8)")
+      paint(ahead, t, px, "#fff", "rgba(255,255,255,.5)")
+      untrack(() => place(props.engine.pos()))
+    },
+  )
+  const finish = (e: PointerEvent) => {
+    if (!down) return
+    down = false
+    const r = box.getBoundingClientRect(),
+      px = moved ? -drag : e.clientX - r.left - r.width / 2
+    const to = Math.min(
+      length(props.track) - phraseSec(props.track),
+      Math.max(0, start + (px / PX()) * length(props.track)),
+    )
+    drag = 0
+    props.engine.seek(to)
+  }
+  const size = () => ({ width: `${PX()}px`, height: `${UP + LOW}px`, top: `${HEAD}px` })
+  return (
+    <div
+      ref={box}
+      class="relative w-full touch-none overflow-hidden outline-none focus-visible:outline-2 focus-visible:outline-white"
+      style={{ height: `${HEAD + UP + LOW}px` }}
+      role={props.seekable ? "slider" : "img"}
+      tabindex={props.seekable ? 0 : undefined}
+      aria-label={props.seekable ? "Position in track. Drag or tap to jump" : "Waveform"}
+      aria-valuemin="0"
+      aria-valuemax={Math.round(length(props.track))}
+      aria-valuenow={Math.round(start)}
+      onKeyDown={(e) => {
+        const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0
+        if (d && props.seekable) {
+          e.preventDefault()
+          props.engine.seek(Math.max(0, props.engine.pos() + d * phraseSec(props.track)))
+        }
+      }}
+      onPointerDown={(e) => {
+        if (!props.seekable) return
+        down = true
+        moved = false
+        drag = 0
+        x0 = e.clientX
+        box.setPointerCapture(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        if (!down) return
+        drag = e.clientX - x0
+        if (Math.abs(drag) > 4) moved = true
+        if (moved) place(start)
+      }}
+      onPointerUp={finish}
+      onPointerCancel={() => {
+        down = false
+        drag = 0
+      }}
+    >
+      <div class="absolute inset-y-0 left-0 w-1/2 overflow-hidden">
+        <canvas
+          ref={past}
+          class="absolute left-0 max-w-none will-change-transform"
+          style={size()}
+        />
+      </div>
+      <div class="absolute inset-y-0 left-1/2 w-1/2 overflow-hidden">
+        <canvas
+          ref={ahead}
+          class="absolute left-0 max-w-none will-change-transform"
+          style={size()}
+        />
+      </div>
+      <div
+        ref={marks}
+        class="absolute top-0 left-0 h-[22px] will-change-transform"
+        style={{ width: `${PX()}px` }}
+      >
+        <For each={PARTS}>
+          {([k, name]) => {
+            const at = () => (props.track[k][0] / props.track.phrases) * PX(),
+              wide = () =>
+                ((props.track[k][1] - props.track[k][0]) / props.track.phrases) * PX() - 3
+            return (
+              <span
+                class="absolute top-0 flex h-[22px] items-center"
+                style={{ left: `${at()}px`, width: `${wide()}px` }}
+              >
+                <Show when={wide() > (k === "drop" ? 42 : 64)}>
+                  <span
+                    class={`flex h-full shrink-0 items-center px-1.5 text-xs font-bold whitespace-nowrap ${k === "drop" ? "bg-white text-black" : "bg-black text-white"}`}
+                  >
+                    {name}
+                  </span>
+                </Show>
+                <span class="h-0.5 flex-1 bg-white" />
+              </span>
+            )
+          }}
+        </For>
+      </div>
+    </div>
+  )
+}
+
+/** The bars about to be heard, from one moment to another, at the full width of the card. */
+export function Ahead(props: {
+  engine: Engine
+  from: number
+  to: number
+  ink: string
+  soft: string
+}) {
+  let canvas!: HTMLCanvasElement
+  const draw = () => {
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight
+    if (!w || !h) return
+    const dpr = Math.min(2, devicePixelRatio || 1),
+      g = canvas.getContext("2d"),
+      step = w > 600 ? 7 : 5,
+      n = Math.floor(w / step),
+      up = Math.round(h * 0.64)
+    if (!g) return
+    canvas.width = w * dpr
+    canvas.height = h * dpr
+    g.scale(dpr, dpr)
+    for (let i = 0; i < n; i++) {
+      const a = props.from + ((props.to - props.from) * i) / n,
+        b = (props.to - props.from) / n
+      const v =
+        Math.max(
+          ...[0.1, 0.35, 0.6, 0.85].map((k) =>
+            level(props.engine.track, props.engine.pos(a + b * k)),
+          ),
+        ) ** 1.6
+      g.fillStyle = props.ink
+      g.fillRect(i * step, up - 1 - Math.max(3, v * up), step - 2, Math.max(3, v * up))
+      g.fillStyle = props.soft
+      g.fillRect(i * step, up, step - 2, Math.max(2, v * (h - up)))
+    }
+  }
+  createEffect(
+    () => [props.from, props.to, props.ink] as const,
+    () => untrack(draw),
+  )
+  onSettled(() => {
+    const o = new ResizeObserver(() => untrack(draw))
+    o.observe(canvas)
+    return () => o.disconnect()
+  })
+  return <canvas ref={canvas} aria-hidden="true" class="absolute inset-0 size-full" />
+}

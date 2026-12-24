@@ -1,3 +1,13 @@
+## Player code
+
+The Player lives in `player/`. Run commands from there, with Bun 1.5 or later.
+
+- Use Bun's own tools: `bun fmt`, `bun lint`, `bun check`, `bun test`. `bun run verify` runs all four. Settings are in `bunfig.toml`. Don't add Prettier, ESLint, Biome or Vitest.
+- Treat all data from outside as `unknown` until a Zod schema has parsed it: files, responses, storage, messages, URLs. Schemas live in `src/schema.ts`, and types are inferred from them.
+- No `any`, no unsafe type assertions, no non-null `!`. The linter enforces this. `src/components/ui/` is copied from solid-ui and exempt.
+- Prefer TanStack libraries where they fit. The app is on Solid 2, so check that a Solid adapter's peer dependency allows it, and otherwise use the framework-free core package.
+- Data from TanStack Query is a deep reactive proxy. Pass it through `snapshot()` before using it in the frame loop, audio or canvas code.
+
 ## Agent skills
 
 ### Issue tracker
