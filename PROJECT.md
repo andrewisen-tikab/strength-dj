@@ -1,267 +1,154 @@
-# Music Preparation & Workout Player
+# Strength DJ
 
-**Status:** Concept / early product definition\
-**Last updated:** 2026-12-14
+**Status:** Design agreed, not yet built\
+**Last updated:** 2026-12-24
+
+Terms in bold are defined in [GLOSSARY.md](GLOSSARY.md).
 
 ## 1. Product idea
 
-A personal music system for preparing music ahead of heavy
-strength-training sets.
-
-The experience is inspired by DJ software such as Rekordbox: prepare and
-analyze tracks in a desktop application, then use a separate, simple web
-application to play the prepared music during training.
-
-The goal is not to build a general DJ application or a workout tracker.
-The focus is precise, predictable music playback that supports rest
-periods, build-ups and heavy lifts.
-
-## 2. Applications and responsibilities
-
-### A. Desktop app --- Music preparation
-
-A Rekordbox-like application used before training. It prepares the music
-library but is **not** used to play music during the workout.
-
-Planned capabilities:
-
--   Import and manage local audio tracks.
--   Analyze BPM and estimate tempo.
--   Detect or create a beatgrid.
--   Generate waveform data for visual editing.
--   Analyze and label song structure, such as:
-    -   Intro
-    -   Verse
-    -   Build-up
-    -   Pre-drop
-    -   Drop
-    -   Breakdown
-    -   Outro
--   Allow manual correction of automatically detected structure.
--   Add cue points and define named sections.
--   Mark sections as loopable.
--   Define reusable segments and rules for transitions.
--   Prepare track-to-track transitions and Auto-Mix behavior.
--   Configure a repeatable Lift Sequence for a track or session.
--   Export a prepared music library for the web player.
-
-The interface should feel like a focused DJ library/track preparation
-tool, with a large waveform and clear timeline markers---not a full
-digital audio workstation.
-
-### B. Web app --- Workout player
-
-A deliberately simple React + Vite application.
-
--   Built locally and deployed as static files to the user's own FTP/web
-    server.
--   Reads the exported music library and audio files from that server.
--   Plays the music during training.
--   Provides simple workout controls, especially:
-    -   **Start Rest:** begin the rest-period music behavior, such as
-        looping a selected verse or section.
-    -   **Start Set:** trigger the prepared Lift Sequence and transition
-        into the drop.
--   Supports looping during rest and, where configured, during the set.
--   Does not need to become a complex dashboard.
-
-The web app is the playback application. The desktop app is only for
-preparation.
-
-### C. Hosting and data
-
-Keep infrastructure intentionally simple.
-
--   No backend is currently required.
--   No account system is required.
--   No training log is part of the current idea.
--   The desktop app exports static assets and metadata.
--   The exported library is uploaded alongside the Vite app to the
-    user's web server.
-
-Possible export structure:
-
-``` text
-music-library/
-├── library.json
-├── tracks/
-│   ├── track-001.mp3
-│   └── track-002.mp3
-├── waveforms/
-│   ├── track-001.json
-│   └── track-002.json
-└── sessions/
-    └── squat-heavy.json
-```
-
-This is illustrative, not a finalized format.
-
-## 3. Music analysis and editing
-
-The desktop app should analyze tracks and provide editable results.
-
-Important concepts:
-
--   BPM / tempo
--   Beatgrid and beat positions
--   Bars and phrases
--   Waveform overview
--   Song sections
--   Cue points
--   Loop start and end points
-
-Prefer beat- or bar-based positions for musical markers and loop
-definitions where practical, while retaining accurate time positions for
-playback and seeking.
-
-Automatic structure detection should be treated as a suggestion. The
-user must be able to correct section boundaries manually.
-
-## 4. Auto-Mix and transitions
-
-The system should support transitions between tracks, including
-intro/outro mixing.
-
-Potential capabilities:
-
--   Crossfade between two tracks.
--   Start the next track during the previous track's outro.
--   Use the next track's intro as the mix-in region.
--   Beatmatch tracks where appropriate.
--   Align transitions to musical phrases, such as 8, 16 or 32 bars.
--   Configure transition duration and behavior.
--   Optionally use EQ-aware transitions.
--   Prepare and review transitions in the desktop app so playback is
-    predictable.
-
-Potential levels of Auto-Mix:
-
-1.  **Basic:** conventional crossfade.
-2.  **Beat Sync:** tempo matching and beat-aligned transition.
-3.  **Phrase Mix:** use intro/outro and song structure to make
-    transitions at musically sensible phrase boundaries.
-
-These are proposed capabilities, not final implementation requirements.
-
-## 5. Lift Sequence --- consistent lead-in to a heavy set
-
-A key feature is making the lead-in to a lift consistent even when the
-original track structures differ.
-
-Example: the user wants the drop to arrive about 30 seconds after
-pressing **Start Set**.
-
-The original track might have a short pre-drop/build-up. The system can
-extend the lead-in by reusing suitable material from the intro or verse,
-or by looping a selected segment, before continuing into the original
-build-up and drop.
-
-Conceptual sequence:
-
-1.  Reused intro/verse material or a selected loop to extend the
-    lead-in.
-2.  Original build-up / pre-drop.
-3.  Drop begins at the intended lift moment.
-4.  Drop can loop during the set if configured.
-
-Possible extension strategies:
-
--   **Extend:** reuse a suitable earlier section.
--   **Loop:** repeat a selected musical phrase.
--   **Skip:** omit parts of the arrangement when a shorter lead-in is
-    needed.
--   **Hybrid:** combine reusable sections and loops with the original
-    build-up.
-
-The desktop app should define which sections are safe to reuse, which
-can loop, and how transitions between them should work. Avoid arbitrary
-jumps that sound musically awkward.
-
-The web player should execute the prepared sequence when the user
-presses Start Set. The target lead-in duration should be configurable
-(for example, around 30 seconds).
-
-## 6. Technical direction under consideration
-
-The current preferred direction is to use Rust for the music engine and
-GPUI for the desktop UI, while keeping the web player in React.
-
-### Desktop
-
--   Rust
--   GPUI for the native desktop interface
--   Rust music engine kept independent of GPUI
-
-### Shared music engine
-
-Potential modules/crates:
-
--   `music-analysis`
--   `beat-grid`
--   `audio-segments`
--   `mix-engine`
--   `library-format`
-
-Responsibilities may include decoding, analysis, beat/phrase
-calculations, segment definitions, transition planning and export.
-
-### Web player
-
--   React + Vite
--   Web Audio API for playback, scheduling, looping and crossfades
--   Potential Rust-to-WASM reuse for suitable shared logic
-
-The web app does not need to use GPUI. Keep the engine independent of
-both UI layers so either interface can change without rewriting core
-music logic.
-
-Potential Rust ecosystem projects to evaluate (not yet selected):
-
--   Symphonia --- audio decoding
--   CPAL --- native audio I/O
--   Rodio --- playback abstraction
--   Rubato --- resampling
--   librosa-rs --- music analysis functionality
-
-Library suitability, maintenance status, licensing and browser/WASM
-compatibility should be verified before committing to them.
-
-## 7. Explicit non-goals
-
-The following are outside the current scope unless deliberately added
-later:
-
--   Workout logging or training history.
--   User accounts or multi-user support.
--   A backend service.
--   A general-purpose DJ performance application.
--   Playing music from the desktop preparation app during workouts.
--   Unnecessary workout dashboards or complex session management.
-
-## 8. Open questions
-
-These decisions remain open:
-
--   Which audio formats should be supported for import and web playback?
--   Should the desktop app copy audio into its managed library or
-    reference source files until export?
--   Which analysis features should be automatic, and which require
-    manual editing?
--   How should tempo changes and key preservation be handled?
--   Which transition types should be available in the first version?
--   How should the Lift Sequence choose reusable intro/verse material?
--   Should Lift Sequences be configured per track, per workout session,
-    or both?
--   What exact metadata and asset format should the desktop app export?
--   Which Rust audio libraries are sufficiently mature for the required
-    playback and analysis behavior?
-
-## 9. Product principle
-
-Keep the system focused:
-
-**Prepare music on desktop. Play it from the web. Make the music arrive
-at the right moment for the lift.**
-
-Prefer predictable, manually editable musical behavior over opaque
-automation.
+A personal music system for heavy strength training. Music is prepared on a
+Mac, in an application inspired by Rekordbox, and played during training from a
+simple web app on an iPhone.
+
+**Prepare music on desktop. Play it from the web. Make the music arrive at the
+right moment for the lift.**
+
+Prefer predictable, manually editable musical behavior over opaque automation.
+
+## 2. How it works in the gym
+
+1. The user picks any **Track**. It starts in its **Rest Loop**, which repeats
+   for as long as the rest lasts.
+2. The user presses **Start Set**. The **Lead-in** begins, with a countdown to
+   the **Drop**.
+3. The **Drop** arrives about 30 seconds later, and the **Drop Section** repeats
+   for as long as the set lasts.
+4. The user presses **Start Rest**, and the **Track** returns to its **Rest
+   Loop**.
+
+There are no planned workout sessions: the user chooses tracks freely, as in
+Spotify or SoundCloud.
+
+## 3. Lead-in
+
+The **Lead-in** is the **Rest Loop** repeated as needed, followed by the
+original **Build-up**.
+
+- Joins happen only on **Phrase** boundaries (4 bars). A clean join matters more
+  than hitting the target duration exactly.
+- The **Drop** lands as close to the target as those boundaries allow. At 128 BPM
+  a **Phrase** lasts 7.5 seconds, so a 30-second target gives a **Drop** roughly
+  26 to 34 seconds after **Start Set**.
+- If the **Build-up** is longer than the target, playback enters it partway, on a
+  **Phrase** boundary.
+- The countdown shows the time to the actual **Drop**, not the target.
+- The target is one global setting in the **Player**. It defaults to 30 seconds
+  and is remembered on the phone.
+
+## 4. Preparation App
+
+A macOS application built with Rust and GPUI
+([ADR 0001](docs/adr/0001-rust-and-gpui-for-the-preparation-app.md)).
+
+The user experience follows Rekordbox: transport on the left, an overview and a
+detailed waveform with grid tools in the middle, the marked parts on the right,
+and the track collection with waveform previews below. See the
+[proposed UI](https://claude.ai/artifact/XkENCphnEhWngj7ueEmGkn) (private link).
+
+- **Import:** adds the user's own MP3 files and leaves the originals in place.
+- **Beatgrid:** detects the BPM and first beat as suggestions. The user can nudge
+  the first beat, type a BPM, or double or halve it. Tracks are assumed to have a
+  steady tempo.
+- **Marking:** the user marks the **Rest Loop**, **Build-up** and **Drop
+  Section** by hand on a large waveform. Markers snap to bars, and loops are
+  whole **Phrases**.
+- **Playback:** plays and seeks freely in any **Track**, and previews loops and
+  the full **Lead-in**.
+- **Two players:** loads two tracks side by side to hear how the **Player** will
+  switch from one **Rest Loop** to the other. Nothing is saved for the pair.
+- **Export:** produces one folder containing the **Player**, the track data and
+  copies of the MP3 files. Tracks without all three parts marked are left out.
+  The user uploads the folder with an FTP program.
+
+## 5. Player
+
+A static React + Vite app, used in Safari on an iPhone. It has no server-side
+code.
+
+### Controls
+
+One main button offers a single action at a time:
+
+| State                        | Main button     | Effect                                     |
+| ---------------------------- | --------------- | ------------------------------------------ |
+| **Rest Loop** playing        | **Start Set**   | Begins the **Lead-in**                     |
+| **Lead-in** playing          | **Cancel**      | Returns to the **Rest Loop** at the next bar line |
+| **Drop Section** playing     | **Start Rest**  | Returns to the **Rest Loop** at the next bar line |
+
+- Returning to the **Rest Loop** uses a short crossfade.
+- Picking another **Track** while resting crossfades to its **Rest Loop** over
+  about 4 seconds, without tempo matching.
+- A **Track** picked during a **Lead-in** or set is marked as next, and starts
+  when the user presses **Start Rest** or **Cancel**.
+- A pause button is available. After a pause or an interruption such as a phone
+  call, playback resumes in the current track's **Rest Loop**.
+
+### Screen
+
+The user experience follows SoundCloud, without its social features: a searchable
+track list with artwork, title, artist, BPM and length, a floating mini-player,
+and a now-playing view with large artwork and a scrolling waveform that shows the
+marked parts. During a **Lead-in** or set, the whole screen changes color so the
+state and countdown can be read from a distance.
+
+Tapping the waveform jumps to that point, and the **Track** plays on from there.
+Pressing **Start Set** afterwards begins the **Lead-in** at the next **Phrase**
+boundary, as usual. A **Back to rest loop** button returns to the **Rest Loop**
+without starting a set. Seeking is off during a **Lead-in** or set, so a stray tap
+cannot disturb a lift.
+
+### Playback
+
+- Each **Track** downloads fully when picked, so losing signal does not interrupt
+  it. Picking a new one needs a connection.
+- Playback must continue in the background and with the phone locked. Safari
+  supports this when the page declares its audio session as playback. It must be
+  verified on the user's iPhone in the first build step.
+
+## 6. Build order
+
+1. **Rough Player:** one hand-marked **Track**, tested on the iPhone. It must
+   show that loops join seamlessly, that audio continues when locked, and that
+   the **Lead-in** feels right under a bar.
+2. **Preparation App:** import, **Beatgrid**, marking, preview and export.
+3. **Full Player:** track list, search, waveform and the remaining controls.
+
+## 7. Not in version one
+
+- Password protection. Until it is added, anyone with the URL can download the
+  MP3 files.
+- An offline library.
+- Uploading from the **Preparation App**.
+- Controls on the lock screen or headphones. Whether an iPhone allows them is
+  worth testing early.
+- Tempo matching and EQ-aware transitions.
+- Automatic detection of a track's parts.
+
+## 8. Non-goals
+
+- Workout logging or training history.
+- Planned workout sessions.
+- Transitions prepared for specific pairs of tracks.
+- User accounts, multiple users or a backend service.
+- Streaming services or copy-protected music.
+- Platforms other than the user's Mac and iPhone.
+- A general-purpose DJ performance application.
+
+## 9. Left to implementation
+
+- The export format for track data and waveforms.
+- Rust libraries for decoding, playback and BPM detection. Check maintenance,
+  licensing and MP3 support before choosing.
+- Keeping marker positions aligned between the Mac and Safari, since MP3 decoders
+  can add different amounts of silence at the start of a file.
