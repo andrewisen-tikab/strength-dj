@@ -47,6 +47,17 @@ bun run phone
 Open the `en0` address it prints in Safari, on the same Wi-Fi. Anyone on that network can open it
 while it runs.
 
+## On your own domain
+
+Copy `.env.example` in the root of the repository to `.env`, and fill in the site's address and the FTP account.
+
+```bash
+bun run deploy
+```
+
+It builds the Player and sends what changed since the last time, over an encrypted connection. The site has
+no password, so anyone with the address can play and download the tracks.
+
 ## Format
 
 `public/library.json` lists the invented tracks, and `music/library.json` yours. The format is defined in `src/schema.ts`.

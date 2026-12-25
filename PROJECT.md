@@ -71,6 +71,8 @@ and the track collection with waveform previews below. See the
 - **Export:** produces one folder containing the **Player**, the track data and
   copies of the MP3 files. Tracks without a complete **Drop** are left out.
   The user uploads the folder with an FTP program.
+- `bun run deploy` in `player/` uploads the tracks in `player/music` to the user's
+  domain instead, sending only what changed.
 
 ## 5. Player
 
