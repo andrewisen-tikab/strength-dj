@@ -127,14 +127,26 @@ fn from_songs_to_the_phone() {
         app.tell("wait 200");
     }
     app.tell("wait 600");
+
+    // A song that is replaced by another version is not exported until it has been checked again.
+    write_song(&songs.join("Iron Hours.wav"), 126.);
+    app.click("id:export");
+    app.tell("wait 400");
+    app.click("id:yes");
+    let start = Instant::now();
+    while read(&file)["tracks"][0]["parts"] != "suggested" {
+        assert!(start.elapsed() < Duration::from_secs(30), "nobody noticed the new version");
+        app.tell("wait 200");
+    }
+    app.picture("replaced");
     app.quit();
 
+    // The export from before it was replaced.
     let library = read(&library);
     let tracks = library["tracks"].as_array().unwrap();
     assert_eq!(tracks.len(), 1);
     assert_eq!((&tracks[0]["title"], sections(&tracks[0])), (&"Iron Hours".into(), vec![40, 80]));
     assert!(export.join("index.html").exists());
     let saved = read(&file);
-    assert_eq!(saved["tracks"][0]["parts"], "checked");
     assert_eq!(saved["tracks"][1]["parts"], "suggested");
 }

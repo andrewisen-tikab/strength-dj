@@ -42,6 +42,11 @@ download that isn't running, and in the end the last track that was asked for pl
   out never to reach the case it was for.
 - A stand-in that is kinder than the real thing hides bugs. `fake-audio.ts` ends where a song ends, as a phone does.
 
+**"Ready" on the Mac has to mean that the Player takes it,** or one track stops the whole library. `ready_after_edits` in
+`prep/src/track.rs` edits tracks at random, and a test in `export.rs` has the Player's own schema read the ones that are ready.
+It needs Bun, so it only runs with `cargo test --features driver --bins -- --include-ignored`, as CI does. A new kind of edit
+belongs in `ready_after_edits`.
+
 `queries.test.ts` runs the real download code: what stays in memory, and what plays without signal.
 
 ### End-to-end: `bun run e2e`

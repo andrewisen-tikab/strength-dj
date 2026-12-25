@@ -1,10 +1,10 @@
 //! Everything the app keeps between runs, in `~/Library/Application Support/Strength DJ`.
 use crate::{
-    analyse::{Analysis, OVERVIEW, Wave, analyse},
+    analyse::{Analysis, OVERVIEW, Wave, analyse, mono, wave},
     decode::{decode, name_from_file, read_tags},
     grid::{Bars, Grid, Tempo},
     parts,
-    track::{Drop, Ends, Genre, Parts, Track},
+    track::{Drop, Ends, Genre, Parts, Seen, Track},
 };
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
@@ -316,9 +316,23 @@ impl Store {
             ends: None,
             genre,
             looked: 0,
+            seen: Seen::at(path),
         };
         track.suggest(found);
         Ok(track)
+    }
+
+    /// Listens again to a file that changed. Says how long it is if it sounds different, which it
+    /// doesn't when only its tags were edited. Slow, so not for the main thread.
+    pub fn listen_again(&self, track: &Track) -> Result<Option<f64>> {
+        let audio = decode(&track.path)?;
+        let wave = wave(&mono(&audio));
+        let same = (audio.seconds() - track.duration).abs() < 1e-3;
+        if same && self.wave(track.id).is_some_and(|old| old == wave) {
+            return Ok(None);
+        }
+        self.save_wave(track.id, &wave)?;
+        Ok(Some(audio.seconds()))
     }
 
     /// Stores a picture in the sizes the Player needs, and returns its main colour.

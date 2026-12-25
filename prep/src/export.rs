@@ -272,6 +272,35 @@ mod tests {
         assert_eq!(library["tracks"][1]["drops"][0]["build"], serde_json::json!([40, 48]));
     }
 
+    /// The Player refuses what does not fit its schema, so "Ready" has to mean that it does.
+    #[test]
+    #[ignore = "needs Bun, and `bun install` in player/"]
+    fn the_player_takes_whatever_is_ready() {
+        let (dir, store, player, mut tracks) = setup();
+        let mp3 = tracks.remove(0).path;
+        tracks.clear();
+        crate::track::tests::ready_after_edits(400, |t| {
+            tracks.push(Track { id: tracks.len() as u32, path: mp3.clone(), ..t.clone() });
+        });
+        for t in &tracks {
+            for sub in ["covers/0.jpg", "thumbs/0.jpg", "waves/0.bin"] {
+                let own = sub.replace('0', &t.id.to_string());
+                let _ = fs::hard_link(store.dir.join(sub), store.dir.join(own));
+            }
+        }
+        let to = dir.path().join("out");
+        assert_eq!(export(&store, &tracks, &[], &player, &to, |_| ()).unwrap(), tracks.len());
+        let check = std::process::Command::new("bun")
+            .arg("scripts/check-library.ts")
+            .arg(to.join("library.json"))
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../player"))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&check.stderr);
+        assert!(check.status.success(), "{}", &said[..said.len().min(2000)]);
+        assert!(tracks.len() > 500, "only {}", tracks.len());
+    }
+
     #[test]
     fn never_exports_over_the_songs_of_the_collection() {
         let (dir, store, player, mut tracks) = setup();

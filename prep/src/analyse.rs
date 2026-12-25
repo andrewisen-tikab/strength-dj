@@ -14,7 +14,7 @@ pub const DETAIL: f64 = 300.;
 pub const OVERVIEW: usize = 1200;
 
 /// How loud the low, middle and high sounds are over time.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Wave {
     pub detail: Vec<[u8; 3]>,
     pub overview: Vec<[u8; 3]>,
@@ -95,7 +95,7 @@ pub fn band(samples: &[f32], from: Option<f32>, to: Option<f32>) -> Vec<f32> {
     samples.iter().map(|x| filters.iter_mut().fold(*x, |x, f| f.run(x))).collect()
 }
 
-fn wave(mono: &[f32]) -> Wave {
+pub fn wave(mono: &[f32]) -> Wave {
     let bands = [(None, Some(150.)), (Some(150.), Some(2500.)), (Some(2500.), None)]
         .map(|(from, to)| band(mono, from, to));
     let columns = |count: usize, soft: bool| -> Vec<[u8; 3]> {

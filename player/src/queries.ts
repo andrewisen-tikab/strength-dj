@@ -1,7 +1,6 @@
 import { hashKey, type QueryClient, queryOptions } from "@tanstack/solid-query"
-import type { z } from "zod"
 
-import { Library, type Track } from "./schema"
+import { readLibrary, type Track } from "./schema"
 import { sketch, SKETCH_RATE } from "./sketch"
 
 async function get(url: string, signal: AbortSignal, cache: RequestCache = "default") {
@@ -12,27 +11,33 @@ async function get(url: string, signal: AbortSignal, cache: RequestCache = "defa
 
 /**
  * A song can be replaced by another version under the same name, and the old one would not fit the
- * new beatgrid. So the server is asked, unless it can't be reached and the phone has the song.
+ * new beatgrid. So the server is asked, unless it doesn't answer and the phone has the song.
  */
-async function getSong(url: string, signal: AbortSignal) {
+export async function getSong(url: string, signal: AbortSignal, patience = 4000) {
+  const late = new AbortController()
+  const timer = setTimeout(() => late.abort(), patience)
   try {
-    return await get(url, signal, "no-cache")
+    return await get(url, AbortSignal.any([signal, late.signal]), "no-cache")
   } catch (error) {
-    if (signal.aborted || !(error instanceof TypeError)) throw error
-    return get(url, signal, "force-cache")
+    const silent = late.signal.aborted || error instanceof TypeError
+    if (signal.aborted || !silent) throw error
+    return await get(url, signal, "force-cache")
+  } finally {
+    // It only limits the wait for an answer, not the download.
+    clearTimeout(timer)
   }
 }
 
-async function getJson<T>(url: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<T> {
+async function getLibrary(signal: AbortSignal) {
   // Asks the server whether it changed, or a phone keeps showing the old tracks after a deploy.
-  const body: unknown = await (await get(url, signal, "no-cache")).json()
-  return schema.parse(body)
+  const body: unknown = await (await get("./library.json", signal, "no-cache")).json()
+  return readLibrary(body)
 }
 
 export const libraryQuery = () =>
   queryOptions({
     queryKey: ["library"],
-    queryFn: ({ signal }) => getJson("./library.json", Library, signal),
+    queryFn: ({ signal }) => getLibrary(signal),
     staleTime: Infinity,
   })
 

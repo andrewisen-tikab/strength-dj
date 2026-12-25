@@ -50,4 +50,10 @@ jobs:
       - run: cargo fmt --check
       # With the driver, so that the test of the whole app is checked too. It is not run here.
       - run: cargo clippy --locked --all-targets --features driver -- -D warnings
-      - run: cargo test --locked --features driver --bins
+      # One test has the Player read what the Mac app calls ready.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+        working-directory: player
+      - run: cargo test --locked --features driver --bins -- --include-ignored

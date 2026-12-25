@@ -6,7 +6,7 @@ import { Readable, Writable } from "node:stream"
 import { Client } from "basic-ftp"
 import { z } from "zod"
 
-import { isMissing, removeAll } from "./clean-up"
+import { isMissing, leaving, removeAll } from "./clean-up"
 
 const Env = z.object({
   /** Where the site is opened, such as https://music.example.com. */
@@ -100,9 +100,11 @@ try {
   }
 
   // Only takes away what an earlier deploy put there.
-  const gone = Object.keys(before).filter((path) => !(path in now))
-  await removeAll(gone, (path) => ftp.remove(`/${path}`))
-  if (gone.length > 0) await remember(now)
+  if (changed.length > 0) {
+    const { gone, kept } = leaving(before, now)
+    await removeAll(gone, (path) => ftp.remove(`/${path}`))
+    await remember({ ...now, ...kept })
+  }
 } catch (error) {
   const why = error instanceof Error ? error.message : String(error)
   stop(`The upload stopped: ${why}\nRun it again to send the rest.`)

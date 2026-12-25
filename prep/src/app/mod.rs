@@ -1,11 +1,11 @@
 //! The window: what it remembers, and everything the user can do in it.
-#[cfg(all(test, feature = "driver"))]
-mod closing;
 mod collection;
 mod decks;
 mod dialogs;
 mod panel;
 mod playlists;
+#[cfg(all(test, feature = "driver"))]
+mod running;
 
 use crate::{
     audio::{Engine, View},
@@ -15,7 +15,7 @@ use crate::{
     parts::{self, Found},
     search::search,
     store::{Collection, Store, read_player_library},
-    track::{Drop, Ends, Genre, Part, Parts, Track},
+    track::{Drop, Ends, Genre, Part, Parts, Seen, Track},
     wave::{Levels, picture},
 };
 use collection::{Carried, Filter, Row, Rows};
@@ -287,6 +287,8 @@ impl Prep {
             cx.subscribe(&press, |_, _, _: &SliderEvent, cx| cx.notify()),
             cx.on_app_quit(|this, cx| {
                 this.named(cx);
+                // Its drops are only put in order at the end.
+                this.drop_drag(cx);
                 let _ = this.store.save(&this.saved);
                 async {}
             }),
@@ -300,6 +302,10 @@ impl Prep {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let moved = saved.find_moved();
+        // Tracks from before this was kept are taken to be right.
+        for track in saved.tracks.iter_mut().filter(|t| t.seen.is_none()) {
+            track.seen = Seen::at(&track.path);
+        }
         let next_id = saved.tracks.iter().map(|t| t.id + 1).max().unwrap_or(0);
         let mut this = Self {
             store,
@@ -357,7 +363,77 @@ impl Prep {
             this.tell(Notification::info(text), cx);
         }
         this.suggest_missing(window, cx);
+        this.check_files(false, window, cx);
         this
+    }
+
+    /// Listens to the files that were replaced since the app last did, and then exports if asked to.
+    fn check_files(&mut self, export: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let replaced: Vec<Track> =
+            self.saved.tracks.iter().filter(|t| t.is_replaced()).cloned().collect();
+        if replaced.is_empty() {
+            if export {
+                self.export_now(window, cx);
+            }
+            return;
+        }
+        if export {
+            // Says that it is busy, so that it isn't asked for twice.
+            self.exporting = Some((Arc::default(), replaced.len()));
+        }
+        let store = self.store.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut other = Vec::new();
+            for old in replaced {
+                let (store, id, seen) = (store.clone(), old.id, Seen::at(&old.path));
+                let work = cx.background_spawn(async move { store.listen_again(&old) });
+                let heard = work.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let Some(track) = this.track_mut(id) else { return };
+                    // A file that can't be played is not for the Player either.
+                    let duration = match heard {
+                        Ok(None) => {
+                            track.seen = seen;
+                            this.save_soon(cx);
+                            return;
+                        }
+                        Ok(Some(duration)) => {
+                            track.seen = seen;
+                            duration
+                        }
+                        Err(_) => track.duration,
+                    };
+                    track.replaced(duration);
+                    other.push(track.title.clone());
+                    // Undoing further back would say that it had been checked.
+                    this.undo.retain(|b| b.id != id);
+                    this.redo.retain(|b| b.id != id);
+                    this.make_preview(id);
+                    this.changed(id, cx);
+                    let active = this.active;
+                    for deck in 0..2 {
+                        if this.decks[deck].track == Some(id) {
+                            this.load(deck, id, window, cx);
+                        }
+                    }
+                    this.active = active;
+                });
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !other.is_empty() {
+                    let text = format!(
+                        "{} is not the same recording as before. Check the beatgrid and the parts before you export.",
+                        other.join(", ")
+                    );
+                    let note = Notification::warning(text).title("Replaced file").autohide(false);
+                    window.push_notification(note, cx);
+                }
+                if export {
+                    this.export_now(window, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     // Finding things

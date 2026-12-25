@@ -117,7 +117,14 @@ export class Engine {
     return [barAt(this.track, from), barAt(this.track, to)]
   }
 
-  private voice(at: number, off: number, loop?: Span, fade = CLICK): Voice | undefined {
+  /** `risen` is when its fade in began, for one that goes on with the fade of the voice before. */
+  private voice(
+    at: number,
+    off: number,
+    loop?: Span,
+    fade = CLICK,
+    risen?: number,
+  ): Voice | undefined {
     if (!this.audio) return undefined
     const ctx = this.unlock()
     const src = ctx.createBufferSource()
@@ -136,11 +143,16 @@ export class Engine {
     src.buffer = buffer
     src.connect(gain).connect(ctx.destination)
     const start = Math.max(at, ctx.currentTime)
+    const from = risen ?? start
     gain.gain.setValueAtTime(0, start)
-    gain.gain.linearRampToValueAtTime(LEVEL, start + fade)
+    if (risen !== undefined) {
+      const joined = start + CLICK
+      gain.gain.linearRampToValueAtTime(LEVEL * Math.min(1, (joined - from) / fade), joined)
+    }
+    gain.gain.linearRampToValueAtTime(LEVEL, from + fade)
     // Rounding can leave a hair below zero, which is refused.
     src.start(start, Math.max(0, off - origin + (start - at)))
-    const voice = { src, gain, at, off, loop, from: start, fade }
+    const voice = { src, gain, at, off, loop, from, fade }
     this.voices.add(voice)
     src.addEventListener("ended", () => this.voices.delete(voice))
     return voice
@@ -347,7 +359,10 @@ export class Engine {
     const loop = this.span(this.drop.rest)
     const resting = off < loop[1]
     clearTimeout(this.timer)
-    this.follow(this.voice(at, off + 0.02, resting ? loop : [0, this.track.duration]))
+    const v = this.heard(this.now)
+    const rising = v && v.from < at && v.from + v.fade > at + CLICK ? v : undefined
+    const span: Span = resting ? loop : [0, this.track.duration]
+    this.follow(this.voice(at, off + 0.02, span, rising?.fade, rising?.from))
     this.mode = resting ? "rest" : "free"
     this.changed()
   }
