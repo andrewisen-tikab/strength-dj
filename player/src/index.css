@@ -95,7 +95,13 @@
 button {
   transition:
     scale 0.4s var(--ease-spring),
-    opacity 0.2s var(--ease-out);
+    opacity 0.2s var(--ease-out),
+    background-color 0.2s var(--ease-out),
+    color var(--ink, 0.2s) var(--ease-out);
+}
+/* The label is replaced along with the colours here, so its ink has to be right from the start. */
+button[data-size="action"] {
+  --ink: 0s;
 }
 button.w-full {
   --press: 0.98;
@@ -105,11 +111,10 @@ button:active:not(:disabled) {
   transition-duration: 0.08s;
   transition-timing-function: ease-out;
 }
-/* For labels that stay readable all the way between their colours. */
-button.tint {
-  transition:
-    scale 0.4s var(--ease-spring),
-    color 0.2s var(--ease-out);
+/* What is on its way out. It has arrived long ago, so it must not do that again. */
+.still,
+.still * {
+  animation: none !important;
 }
 
 /* Two icons in one place. The one that is off turns away. */
@@ -161,8 +166,109 @@ button.tint {
 }
 @keyframes cover-in {
   from {
-    transform: scale(1.06);
+    transform: scale(1.12);
   }
+}
+
+/* The next track, from the side it is on in the list. */
+.push-in {
+  animation: push-in 0.55s var(--ease-out);
+}
+@keyframes push-in {
+  from {
+    transform: translateX(calc(100% * var(--way)));
+  }
+}
+.title-in {
+  animation:
+    title-in 0.5s var(--ease-spring) backwards,
+    appear 0.2s linear backwards;
+  animation-delay: var(--late, 0s);
+}
+@keyframes title-in {
+  from {
+    transform: translateX(calc(48px * var(--way, 0)))
+      translateY(calc(0.7em * (1 - var(--way, 0) * var(--way, 0))));
+  }
+}
+/* A track's own colour, which can fade into the next one's. */
+@property --tint {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+.tinted {
+  background: linear-gradient(90deg, var(--tint), transparent 60%);
+  transition:
+    --tint 0.5s var(--ease-out),
+    opacity 0.3s var(--ease-out);
+}
+[data-slot="slider"] .bg-primary {
+  background: var(--color-played);
+}
+/* The slider glides to a new value, but sticks to a finger that drags it. */
+[data-slot="slider"]:not([data-dragging]) :is([data-slot="slider-thumb"], .bg-primary) {
+  transition: all 0.3s var(--ease-spring);
+}
+
+/* The player lives in the mini player. It grows out of it, and shrinks back into it. */
+.sheet {
+  clip-path: inset(0 0 0 0 round 0px);
+  transition: clip-path 0.5s var(--ease-out);
+}
+.sheet[data-closed] {
+  clip-path: inset(
+    calc(100% - 126px - env(safe-area-inset-bottom)) 8px calc(62px + env(safe-area-inset-bottom))
+      8px round 32px
+  );
+  visibility: hidden;
+  transition:
+    clip-path 0.42s cubic-bezier(0.5, 0, 0.2, 1),
+    visibility 0s 0.42s;
+}
+/* It is orange while it is small, so that the two never show through each other. */
+.skin {
+  opacity: 0;
+  transition: opacity 0.4s 0.05s var(--ease-out);
+}
+.sheet[data-closed] > .skin {
+  opacity: 1;
+  transition: opacity 0.3s ease-in;
+}
+/* The mini player catches it. */
+.caught {
+  animation: caught 0.7s 0.4s var(--ease-spring) backwards;
+}
+@keyframes caught {
+  from {
+    background-color: var(--color-played);
+    transform: scale(0.96, 0.84);
+  }
+}
+/* Arrows lean the way they lead. */
+.lean svg {
+  transition:
+    translate 0.4s var(--ease-spring),
+    color 0.3s;
+}
+.lean:active svg {
+  translate: var(--lean);
+  color: var(--color-played);
+  transition-duration: 0.08s;
+}
+button[data-size="action"]:active:not(:disabled) {
+  background-color: var(--color-played);
+  color: #000;
+}
+/* Waveforms stand on their centre line and jump with the beat. */
+.bounce {
+  scale: 1 calc(1 + 0.16 * var(--beat, 0));
+}
+.spin {
+  animation: spin 3s linear infinite;
+}
+.spin:not([data-on]) {
+  animation-play-state: paused;
 }
 
 /* Black boxes that hug each line of a title. */
@@ -255,7 +361,7 @@ button.tint {
 }
 @keyframes rise {
   from {
-    transform: scaleY(0.4);
+    transform: scaleY(0);
   }
 }
 /* Each second of the countdown, the last ones harder, and the word on the drop. Never faded: they are read at once. */
@@ -297,6 +403,8 @@ button.tint {
   *::after {
     transition-duration: 0s !important;
     animation-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-delay: 0s !important;
   }
   .soft {
     transition-duration: 0.2s !important;
