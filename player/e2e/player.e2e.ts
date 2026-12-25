@@ -5,11 +5,10 @@ import { join } from "node:path"
 
 import { z } from "zod"
 
-import { Phone, until } from "./browser"
+import { Phone, serve, until } from "./browser"
 
 /** Set PICTURES to a folder to get a picture of the screen after every test. */
 const pictures = process.env["PICTURES"]
-const root = join(import.meta.dir, "..")
 
 let phone: Phone
 let vite: Bun.Subprocess | undefined
@@ -57,29 +56,9 @@ const mode = (wanted: z.infer<typeof State>["mode"], seconds?: number) =>
   phone.sees(`engine.mode === "${wanted}"`, seconds)
 
 beforeAll(async () => {
-  const free = Bun.serve({ port: 0, fetch: () => new Response() })
-  const { port } = free
-  await free.stop(true)
-  const url = `http://127.0.0.1:${port}`
-  vite = Bun.spawn(
-    ["node_modules/.bin/vite", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
-    {
-      cwd: root,
-      env: { ...process.env, STRENGTH_DJ_DEMO: "1" },
-      stdout: "ignore",
-      stderr: "ignore",
-    },
-  )
-  await until(
-    "the dev server",
-    () =>
-      fetch(url).then(
-        (r) => r.ok || undefined,
-        () => undefined,
-      ),
-    30,
-  )
-  phone = opened = await Phone.open(url)
+  const site = await serve()
+  vite = site.vite
+  phone = opened = await Phone.open(site.url)
   await phone.sees(`document.body.innerText.includes("Iron Hours")`, 40)
 }, 80_000)
 

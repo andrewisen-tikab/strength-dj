@@ -119,8 +119,29 @@ impl Collection {
         self.playlists.iter_mut().for_each(|p| p.tracks.retain(|t| *t != id));
     }
 
-    /// Takes playlists back from a Player, for the tracks that got a new id here.
-    pub fn adopt_playlists(&mut self, from: &[Playlist], ids: &HashMap<u32, u32>) {
+    /// Takes tracks and playlists back from a Player, and says how many tracks are new. One that is
+    /// here already stays as it is, but does join the playlists. `ids` has the new id of each track.
+    pub fn take_back(
+        &mut self,
+        store: &Store,
+        found: Vec<Track>,
+        playlists: &[Playlist],
+        mut ids: HashMap<u32, u32>,
+    ) -> usize {
+        let before = self.tracks.len();
+        for track in found {
+            if let Some(own) = self.tracks.iter().find(|t| t.path == track.path) {
+                ids.values_mut().filter(|id| **id == track.id).for_each(|id| *id = own.id);
+                store.forget(track.id);
+            } else {
+                self.tracks.push(track);
+            }
+        }
+        self.adopt_playlists(playlists, &ids);
+        self.tracks.len() - before
+    }
+
+    fn adopt_playlists(&mut self, from: &[Playlist], ids: &HashMap<u32, u32>) {
         for list in from {
             let tracks: Vec<u32> = list.tracks.iter().filter_map(|t| ids.get(t).copied()).collect();
             match self.playlists.iter_mut().find(|p| p.name == list.name) {
@@ -399,6 +420,29 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn taking_the_same_tracks_back_twice_adds_them_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_owned()).unwrap();
+        let mut all = store.load().unwrap();
+        let track =
+            |id, name: &str| Track { id, path: name.into(), ..crate::track::tests::track() };
+        let list = |name: &str, tracks| [Playlist { id: 0, name: name.into(), tracks }];
+        let ids = |from: &[(u32, u32)]| from.iter().copied().collect();
+        let found = vec![track(5, "x/audio/a.mp3"), track(6, "x/audio/b.mp3")];
+        let legs = list("Legs", vec![1, 0]);
+        assert_eq!(all.take_back(&store, found, &legs, ids(&[(0, 5), (1, 6)])), 2);
+        store.save_cover(7, None, "a").unwrap();
+        // One is new, and the other is in another playlist by now.
+        let found = vec![track(7, "x/./audio/a.mp3"), track(8, "x/audio/c.mp3")];
+        let arms = list("Arms", vec![0, 1]);
+        assert_eq!(all.take_back(&store, found, &arms, ids(&[(0, 7), (1, 8)])), 1);
+        assert_eq!(all.tracks.iter().map(|t| t.id).collect::<Vec<_>>(), [5, 6, 8]);
+        assert_eq!(all.playlists[0].tracks, [6, 5]);
+        assert_eq!(all.playlists[1].tracks, [5, 8]);
+        assert!(!store.cover(7).exists());
+    }
 
     #[test]
     fn keeps_a_collection_and_refuses_a_broken_one() {

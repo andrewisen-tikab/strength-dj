@@ -104,6 +104,11 @@ export class Engine {
     }
   }
 
+  /** Whether anything plays. */
+  get sounding() {
+    return this.line.length > 0
+  }
+
   get drop(): Drop {
     return this.track.drops[this.chosen] ?? this.track.drops[0]
   }
@@ -178,7 +183,10 @@ export class Engine {
 
   /** Ends what is heard at a moment, and drops what was going to take over from then on. */
   private cut(at: number, fade?: number) {
-    for (const v of this.line) if (v.at >= at - HAIR) v.src.stop()
+    for (const v of this.line.filter((later) => later.at >= at - HAIR)) {
+      v.src.stop()
+      this.voices.delete(v)
+    }
     this.line = this.line.filter((v) => v.at < at - HAIR)
     this.end(this.line.at(-1), at, fade)
     // What the ears have heard the last of. With Bluetooth, that is later than now.
@@ -232,11 +240,13 @@ export class Engine {
   play(track: Track, audio: AudioBuffer) {
     this.unlock()
     this.interrupted = false
-    const fresh = this.line.length === 0
     const at = this.now + 0.06
     const start = entry(track, track.intro, track.drops[0].rest)
     this.cut(at, start.fade)
     this.line = []
+    // A slow blend needs something to blend with, once any short one is over. Or it starts silent.
+    const left = [...this.voices].reduce((sum, v) => sum + levelOf(v, at + 2 * SHORT), 0)
+    const fresh = left < LEVEL / 2
     this.track = track
     this.chosen = 0
     this.audio = audio

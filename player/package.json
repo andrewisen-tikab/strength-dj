@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "deploy": "bun run build && bun --env-file=../.env scripts/deploy.ts",
     "verify": "bun fmt --check && bun lint && bun check && bun test",
-    "e2e": "bun test ./e2e/player.e2e.ts --timeout 30000"
+    "e2e": "bun test ./e2e/player.e2e.ts ./e2e/random.e2e.ts --timeout 30000"
   },
   "dependencies": {
     "@fontsource-variable/hanken-grotesk": "^5.3.1",

@@ -121,13 +121,16 @@ const bpm = options.bpm ?? tags.bpm
 if (!bpm) stop("The file isn't tagged with a BPM. Add --bpm.")
 const title = options.title ?? tags.title ?? basename(options.file).replace(/\.mp3$/i, "")
 const artist = options.artist ?? tags.artist ?? "Unknown artist"
+const name = `${artist} ${title}`
 const slug =
-  `${artist} ${title}`
+  name
     .normalize("NFKD")
     .replaceAll(/\p{M}/gu, "")
     .toLowerCase()
     .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-|-$/g, "") || "track"
+    .replaceAll(/^-|-$/g, "") ||
+  // Without Latin letters there is nothing to spell, but each song still needs a name of its own.
+  `track-${Bun.hash(name).toString(36)}`
 
 const music = join(import.meta.dir, "../music")
 const work = await mkdtemp(join(tmpdir(), "strength-dj-"))

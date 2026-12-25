@@ -8,9 +8,9 @@ not checked.
 | You changed | Run | Takes about |
 | --- | --- | --- |
 | Anything in `player/` | `bun run verify` and `bun run build` in `player/` | 5 s |
-| What the Player shows, plays or reacts to | also `bun run e2e` in `player/` | 25 s |
+| What the Player shows, plays or reacts to | also `bun run e2e` in `player/` | 75 s |
 | Anything in `prep/` | `cargo fmt --check`, `cargo clippy --all-targets --features driver -- -D warnings` and `cargo test` in `prep/` | 1 min once built |
-| The Mac app's window, playback, import or export | also `cargo test --features driver --test app` in `prep/` | 15 s once built |
+| The Mac app's window, playback, import or export | also `cargo test --features driver --test app --test random` in `prep/` | 1 min once built |
 | The lead-in or search, in either app | the unit tests of **both** apps, see [shared cases](#shared-cases) | |
 | `player/src/schema.ts` or `prep/src/export.rs` | both unit tests and both end-to-end tests, since one writes what the other reads | |
 | `.github/workflows/` | its commands, in a fresh clone | |
@@ -29,11 +29,27 @@ In `player/test/`. They cover the logic without a browser: the lead-in, search, 
 (`picks.test.ts`), and what the audio engine plays and how loud (`engine.test.ts`, with a stand-in for Web Audio on a clock
 that the test moves). Add cases here first. A rule that can be tested here should not be tested in the browser.
 
+**The random test, `session.test.ts`,** matters most. What every button does is in `src/session.ts`, without a screen. The
+test uses it 3,000 times as an impatient person with a bad connection and a phone that rings, and after every press checks
+what can never be wrong: one track is heard, it is the one on the screen, nothing interrupts a set, nothing waits for a
+download that isn't running, and in the end the last track that was asked for plays.
+
+- Most bugs here were two things happening at once. So when you add a button or a rule, **add it to this test**, not only a
+  case of its own.
+- A failure tells the whole story and its seed: `SEED=57107 SEEDS=1 bun test test/session.test.ts` repeats it.
+- After changing `engine.ts`, `picks.ts` or `session.ts`, also run more: `SEEDS=50000 bun test test/session.test.ts`.
+- To see that a new check works, break the code on purpose in a copy, and see the test fail.
+
 ### End-to-end: `bun run e2e`
 
 `player/e2e/player.e2e.ts` starts its own dev server and a hidden, muted Chrome the size of a phone, and uses real
 touches. It searches with a typo, changes the lead-in and reloads, plays, starts and cancels a set, checks that the drop
 lands when promised, starts the rest, pauses, swipes, and picks another track during a lead-in and before a pause. It fails on any error thrown on the page.
+
+`player/e2e/random.e2e.ts` presses whatever is on the screen for 25 seconds, while songs come late or not at all and the
+sound is interrupted. The page has to say what is really going on, and throw no errors. It takes another seed every time.
+`SEED` repeats one, and `SECONDS` makes it longer. Vite can refuse a second dev server of the same project, so don't
+run these tests in parallel.
 
 - It needs Google Chrome or Chromium. Set `CHROME` if it is somewhere unusual.
 - It always uses the ten invented tracks from `public/`, through `STRENGTH_DJ_DEMO=1`, even when `music/` has real ones.
@@ -43,7 +59,7 @@ lands when promised, starts the rest, pauses, swipes, and picks another track du
 
 To add a step, use `step(...)` and the methods of `Phone` in `e2e/browser.ts`: `tap("Start set")` finds a button by its
 label or text and waits until it is still, `swipe`, `type`, `text()`, and `sees("an expression")` waits for
-something to be true. In development the page has `engine` on `window`, which is how the test reads the mode and position.
+something to be true. In development the page has `engine` and `session` on `window`, which is how the tests read what is going on.
 
 Traps:
 
@@ -63,7 +79,11 @@ Beside the code in `prep/src/`. One test makes random edits to beatgrids and che
 found. Then it opens the real app and searches, plays, cues, syncs two players, checks one track's parts and
 exports it. Last it reads the exported `library.json`.
 
-- It needs a Mac that is logged in, since it opens a window. It does not take the pointer or the keyboard.
+`cargo test --features driver --test random` presses keys and buttons and drags at random for 25 seconds. It checks what is
+saved, that undoing everything gives back what there was and redoing brings it back, that a player moves when it says so, and
+that the work opens again. `SEED` and `SECONDS` work here too. What both tests share is in `prep/tests/common/`.
+
+- They need a Mac that is logged in, since it opens a window. It does not take the pointer or the keyboard.
 - It needs a built Player to export: run `bun run build` in `player/` once.
 - `PICTURES=/some/folder` saves a picture of the window at each step. The folder must exist.
 
