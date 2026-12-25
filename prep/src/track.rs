@@ -398,6 +398,10 @@ impl Track {
                 self.set_part(0, part, (bar, bar));
             }
         }
+        // Drops that were close can come in another order now. One that isn't done stays the last.
+        if self.drops.iter().all(Drop::is_complete) {
+            self.sort_drops(0);
+        }
     }
 }
 
@@ -448,6 +452,54 @@ pub mod tests {
         assert_eq!(t.status().text(), "Drop 2 needs a build-up and drop section");
         t.drops.clear();
         assert_eq!(t.status(), Status::Unmarked);
+    }
+
+    /// What the Player's `schema.ts` asks of every track, or it refuses the whole library.
+    #[test]
+    fn whatever_is_edited_a_ready_track_fits_the_player() {
+        let mut last = 1u64;
+        let mut random = |below: i32| {
+            last = last.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963);
+            (last >> 33) as i32 % below
+        };
+        let mut ready = 0;
+        for _ in 0..4000 {
+            let mut t = track();
+            // Starts with two drops that are done, the last of them somewhere near the end.
+            let second = t.last_bar() - 8 - random(40);
+            let section = Some((second, second + 4 + 4 * random(2)));
+            t.drops.push(Drop { rest: Some((8, 24)), build: Some(second - 4), section });
+            t.sort_drops(0);
+            for _ in 0..12 {
+                let drop = random(t.drops.len() as i32 + 1) as usize;
+                // Often near the end, where a slower tempo pushes the drops together.
+                let from = if random(2) == 0 { random(140) - 5 } else { t.last_bar() - random(24) };
+                match random(6) {
+                    0 => t.set_grid(t.grid.with_bpm(0, f64::from(60 + random(130)), 0.)),
+                    1 => t.set_grid(Grid::steady(f64::from(60 + random(130)), 0.)),
+                    2 if t.drops.len() < 4 => _ = t.add_drop(),
+                    kind => {
+                        let part = [Part::Rest, Part::Build, Part::Section][kind as usize % 3];
+                        t.set_part(drop, part, (from, from + 4 + random(20)));
+                        t.sort_drops(0);
+                    }
+                }
+                if t.status() != Status::Ready {
+                    continue;
+                }
+                ready += 1;
+                let end = |bar: i32| t.grid.bar(bar) <= t.duration + 0.01;
+                for d in &t.drops {
+                    let (rest, build) = (d.rest.unwrap(), d.build.unwrap());
+                    let section = d.section.unwrap();
+                    assert!(rest.0 >= 0 && rest.0 < rest.1 && build >= 0, "{t:?}");
+                    assert!(build < section.0 && section.0 < section.1, "{t:?}");
+                    assert!(end(rest.1) && end(section.1), "{t:?}");
+                }
+                assert!(t.drops.is_sorted_by(|a, b| a.section < b.section), "{t:?}");
+            }
+        }
+        assert!(ready > 5000, "only {ready}");
     }
 
     #[test]

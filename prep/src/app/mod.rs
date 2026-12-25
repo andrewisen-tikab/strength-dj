@@ -1,4 +1,6 @@
 //! The window: what it remembers, and everything the user can do in it.
+#[cfg(all(test, feature = "driver"))]
+mod closing;
 mod collection;
 mod decks;
 mod dialogs;
@@ -283,11 +285,18 @@ impl Prep {
                 _ => {}
             }),
             cx.subscribe(&press, |_, _, _: &SliderEvent, cx| cx.notify()),
-            cx.on_app_quit(|this, _| {
+            cx.on_app_quit(|this, cx| {
+                this.named(cx);
                 let _ = this.store.save(&this.saved);
                 async {}
             }),
         ];
+        // The red button has to end the app like cmd-Q, which saves. Without a window, there is
+        // nothing left to do in it.
+        window.on_window_should_close(cx, |_, cx| {
+            cx.quit();
+            false
+        });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let moved = saved.find_moved();

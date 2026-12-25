@@ -40,17 +40,25 @@ export class Source {
     Source.all.push(this)
     return node
   }
-  start(at: number) {
+  loop = false
+  private offset = 0
+  start(at: number, offset = 0) {
     this.from = at
+    this.offset = offset
   }
   stop(at = clock.now) {
     this.until = at
   }
   addEventListener() {}
   /** Which audio it plays. Parts cut out of a track keep its sample rate, so tests can tell by that. */
-  buffer: { sampleRate: number } | undefined
+  buffer: { sampleRate: number; length: number } | undefined
+  /** Without a loop, it falls silent where its audio ends. */
+  private over(at: number) {
+    const { sampleRate = 1, length = 0 } = this.buffer ?? {}
+    return !this.loop && this.offset + at - this.from >= length / sampleRate
+  }
   volume(at: number) {
-    return at >= this.from && at < this.until ? this.gain.value(at) : 0
+    return at >= this.from && at < this.until && !this.over(at) ? this.gain.value(at) : 0
   }
 }
 

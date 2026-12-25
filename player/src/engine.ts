@@ -271,10 +271,15 @@ export class Engine {
     const last = this.line.at(-1)
     if (!last || (this.mode !== "rest" && this.mode !== "free")) return
     const plan = this.plan(target)
+    if (this.mode === "free" && this.pos() + (plan.back ?? plan.join) > this.track.duration) {
+      // The track would be over before the set takes over, so it goes back to the rest loop first.
+      this.back()
+      this.lead(target)
+      return
+    }
     this.dropFrom = this.now
     this.joinAt = this.now + plan.join
     this.dropAt = this.now + plan.drop
-    if (this.mode === "free") last.src.loop = false
     if (plan.back !== undefined) {
       const at = this.now + plan.back
       const loop = this.span(this.drop.rest)
@@ -318,7 +323,10 @@ export class Engine {
 
   private nextBar() {
     const from = Math.max(this.now, this.line[0]?.at ?? 0)
-    return from + untilBar(this.track, this.pos(from))
+    const at = this.pos(from)
+    const wait = untilBar(this.track, at)
+    // The last bar can be cut short, and there is nothing to wait for then.
+    return from + (this.mode === "free" && at + wait > this.track.duration ? 0.02 : wait)
   }
 
   cancel() {
@@ -339,7 +347,7 @@ export class Engine {
     const loop = this.span(this.drop.rest)
     const resting = off < loop[1]
     clearTimeout(this.timer)
-    this.follow(this.voice(at, off + 0.02, resting ? loop : undefined))
+    this.follow(this.voice(at, off + 0.02, resting ? loop : [0, this.track.duration]))
     this.mode = resting ? "rest" : "free"
     this.changed()
   }

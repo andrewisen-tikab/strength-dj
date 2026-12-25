@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/solid-query"
+import { hashKey, type QueryClient, queryOptions } from "@tanstack/solid-query"
 import type { z } from "zod"
 
 import { Library, type Track } from "./schema"
@@ -8,6 +8,19 @@ async function get(url: string, signal: AbortSignal, cache: RequestCache = "defa
   const response = await fetch(url, { signal, cache })
   if (!response.ok) throw new Error(`${url} answered ${response.status}`)
   return response
+}
+
+/**
+ * A song can be replaced by another version under the same name, and the old one would not fit the
+ * new beatgrid. So the server is asked, unless it can't be reached and the phone has the song.
+ */
+async function getSong(url: string, signal: AbortSignal) {
+  try {
+    return await get(url, signal, "no-cache")
+  } catch (error) {
+    if (signal.aborted || !(error instanceof TypeError)) throw error
+    return get(url, signal, "force-cache")
+  }
 }
 
 async function getJson<T>(url: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<T> {
@@ -25,6 +38,17 @@ export const libraryQuery = () =>
 
 const AUDIO_KEY = ["audio"] as const
 export const allAudio = { queryKey: AUDIO_KEY }
+
+/**
+ * Downloads a track and drops any older download. Of the others, only the one that plays stays
+ * decoded: each takes tens of megabytes, and an iPhone closes a page that uses too many.
+ */
+export async function loadAudio(client: QueryClient, track: Track, playing: Track) {
+  await client.cancelQueries(allAudio)
+  const keep = [track, playing].map((t) => hashKey(audioQuery(t).queryKey))
+  client.removeQueries({ ...allAudio, predicate: (q) => !keep.includes(q.queryHash) })
+  return client.query(audioQuery(track))
+}
 
 /** How much of each track has been downloaded, 0 to 1, by its id. The frame loop reads it. */
 export const downloaded = new Map<Track["id"], number>()
@@ -55,7 +79,7 @@ export const audioQuery = (track: Track) =>
     queryFn: async ({ signal }): Promise<AudioBuffer> => {
       downloaded.set(track.id, 0)
       if (track.audio.kind === "file") {
-        const bytes = await download(track, await get(track.audio.src, signal))
+        const bytes = await download(track, await getSong(track.audio.src, signal))
         signal.throwIfAborted()
         // Decodes without a tap, which a live AudioContext would need.
         return new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes)

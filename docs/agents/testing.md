@@ -38,7 +38,11 @@ download that isn't running, and in the end the last track that was asked for pl
   case of its own.
 - A failure tells the whole story and its seed: `SEED=57107 SEEDS=1 bun test test/session.test.ts` repeats it.
 - After changing `engine.ts`, `picks.ts` or `session.ts`, also run more: `SEEDS=50000 bun test test/session.test.ts`.
-- To see that a new check works, break the code on purpose in a copy, and see the test fail.
+- To see that a new check works, break the code on purpose in a copy, and see the test fail. More than one test here turned
+  out never to reach the case it was for.
+- A stand-in that is kinder than the real thing hides bugs. `fake-audio.ts` ends where a song ends, as a phone does.
+
+`queries.test.ts` runs the real download code: what stays in memory, and what plays without signal.
 
 ### End-to-end: `bun run e2e`
 

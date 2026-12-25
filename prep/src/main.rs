@@ -39,7 +39,10 @@ fn main() {
         }
         _ => {}
     }
-    let opened = store::Store::open().and_then(|store| Ok((store.load()?, store)));
+    let opened = store::Store::open().and_then(|store| {
+        store.claim()?;
+        Ok((store.load()?, store))
+    });
     let (saved, store) = match opened {
         Ok(opened) => opened,
         Err(error) => {
@@ -149,9 +152,10 @@ fn print_parts(ids: &[PathBuf]) {
 }
 
 /// `strength-dj --add music …` adds songs, folders or a Player's `library.json` without the window.
-/// The app has to be closed, since it would save over them.
+/// The app has to be closed, since it would save over them, and this says so if it isn't.
 fn add(paths: &[PathBuf]) -> anyhow::Result<()> {
     let store = store::Store::open()?;
+    store.claim()?;
     let mut saved = store.load()?;
     let mut files = Vec::new();
     for path in paths {
