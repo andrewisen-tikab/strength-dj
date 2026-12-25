@@ -58,7 +58,7 @@ export function beats(track: Gridded, position: number) {
 }
 
 /** Bars from one flare to the next in the drop section. */
-const FLARE_BARS = 2
+export const FLARE_BARS = 2
 /** Which flare of the drop section a moment belongs to, counted from 0 at the drop, and its bar. */
 export function flareAt(track: Gridded, [from, to]: Bars, position: number) {
   const reached = Math.floor((barOf(track, position) - from) / FLARE_BARS + HAIR)

@@ -1,4 +1,5 @@
 // Plays a track as rest loop -> build-up -> drop section (looped), joining only on phrase lines.
+import { measure, type Spectrum } from "./bands"
 import { barAt, type Bars, entry, planLeadIn, untilBar } from "./lead-in"
 import { cutLoop } from "./loop"
 import type { Drop, Track } from "./schema"
@@ -32,6 +33,8 @@ export class Engine {
   joinAt = 0
   dropAt = 0
   dropFrom = 0
+  /** The bands of the drop section, once they have been measured. */
+  spectrum: Spectrum | undefined
   private ctx: AudioContext | undefined
   private audio: AudioBuffer | undefined
   private a: Voice | undefined
@@ -39,6 +42,7 @@ export class Engine {
   private out: Voice | undefined
   private b: Voice | undefined
   private timer = 0
+  private measuring = 0
   private interrupted = false
 
   constructor(
@@ -227,6 +231,7 @@ export class Engine {
     const from = barAt(this.track, this.drop.build[0] + plan.skip)
     this.b = this.voice(this.joinAt, from, this.span(this.drop.section))
     this.mode = "lead"
+    this.listen()
     clearTimeout(this.timer)
     // The screen calls `arrive` on the exact frame. This is for when it is off.
     this.timer = window.setTimeout(
@@ -234,6 +239,21 @@ export class Engine {
       (this.dropAt - this.now + this.delay) * 1000,
     )
     this.changed()
+  }
+
+  /** Measures the drop section on the way to it, once the screen has settled into the countdown. */
+  private listen() {
+    const { audio } = this
+    const [from, to] = this.span(this.drop.section)
+    this.spectrum = undefined
+    clearTimeout(this.measuring)
+    this.measuring = window.setTimeout(() => {
+      if (!audio) return
+      const channels = Array.from({ length: audio.numberOfChannels }, (_, i) =>
+        audio.getChannelData(i),
+      )
+      this.spectrum = measure(channels, audio.sampleRate, from, to)
+    }, 1500)
   }
 
   /** The drop has been heard. */

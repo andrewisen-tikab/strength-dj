@@ -24,8 +24,9 @@ import { Slider } from "~/components/ui/slider"
 import { Spinner } from "~/components/ui/spinner"
 import { cn } from "~/lib/utils"
 
+import { against, BANDS, levelsAt } from "./bands"
 import { Engine, type Mode } from "./engine"
-import { dealer, type Flare, FLARES, LETTERS, SWAPS, WORD } from "./flares"
+import { dealer, type Flare, FLARES, LETTERS, power, suited, SWAPS, WORD } from "./flares"
 import {
   ChevronDown,
   ChevronLeft,
@@ -40,7 +41,7 @@ import {
   Undo2,
   X,
 } from "./icons"
-import { barAt, beats, flareAt, lasts, tempoText } from "./lead-in"
+import { barAt, beats, FLARE_BARS, flareAt, lasts, tempoText } from "./lead-in"
 import mark from "./logo/mark.png"
 import { arrive, calm, face, iris, reorder, turn, watchExits } from "./motion"
 import { allAudio, audioQuery, downloaded } from "./queries"
@@ -375,13 +376,26 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           const start = barAt(t, first)
           root.style.setProperty("--beat-time", `${(lasts(t, [first, first + 1]) / 4).toFixed(4)}s`)
           root.style.setProperty("--missed", `${Math.max(0, at - start).toFixed(3)}s`)
+          // What the music has more of in these bars picks the flare, and how big it is.
+          const ends = barAt(t, Math.min(section[1], first + FLARE_BARS))
+          const more = engine.spectrum && against(engine.spectrum, start, ends)
+          root.style.setProperty("--power", more ? power(more).toFixed(2) : "1")
           if (come !== undefined)
-            setFlare((last) => ({ kind: deal(last.kind), way: Math.random() < 0.5 ? 1 : -1 }))
+            setFlare((last) => ({
+              kind: deal(last.kind, more && suited(more)),
+              way: Math.random() < 0.5 ? 1 : -1,
+            }))
           come = nth
         }
       }
       const hits = sounding && !calm() ? beats(t, at) : [0, 0, 0, 0]
       root.style.setProperty("--beat", (Math.max(...hits) ** 3).toFixed(2))
+      // In a set, the word also moves with what is heard in each band.
+      const levels =
+        engine.mode === "drop" && sounding && engine.spectrum && !calm()
+          ? levelsAt(engine.spectrum, at)
+          : { low: 0, mid: 0, high: 0 }
+      for (const band of BANDS) root.style.setProperty(`--${band}`, levels[band].toFixed(2))
       hits.forEach((hit, i) => root.style.setProperty(`--beat-${i + 1}`, hit.toFixed(2)))
       if (engine.mode === "lead")
         setCount(Math.min(promised, Math.max(1, Math.ceil(engine.dropAt - now))))
