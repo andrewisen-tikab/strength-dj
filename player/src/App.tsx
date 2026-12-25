@@ -5,6 +5,7 @@ import { ZodError } from "zod"
 import { Button } from "~/components/ui/button"
 import { Spinner } from "~/components/ui/spinner"
 
+import mark from "./logo/mark.svg"
 import { Player } from "./Player"
 import { libraryQuery } from "./queries"
 
@@ -62,8 +63,9 @@ export default function App() {
       >
         <Loading
           fallback={
-            <div class="dark grid h-full place-items-center bg-background text-foreground">
-              <Spinner class="size-8" />
+            <div class="dark grid h-full place-content-center justify-items-center gap-8 bg-background text-foreground">
+              <img src={mark} alt="Strength DJ" class="h-20" />
+              <Spinner class="size-6" />
             </div>
           }
         >

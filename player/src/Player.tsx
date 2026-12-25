@@ -41,10 +41,12 @@ import {
   X,
 } from "./icons"
 import { barAt, beats, lasts, tempoText } from "./lead-in"
+import mark from "./logo/mark.svg"
 import { arrive, calm, fly, reorder } from "./motion"
 import { allAudio, audioQuery } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
 import { load, save } from "./storage"
+import { outdated } from "./update"
 import { Ahead, Waveform } from "./wave"
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`
@@ -212,12 +214,19 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   })
   if (import.meta.env.DEV) Object.assign(window, { engine })
 
+  /** Whether the page can be opened anew: never while something plays or downloads. */
+  const free = () => !document.hidden && !playing() && !loading()
+  const renew = async () => {
+    if (free() && (await outdated({ version: 2, tracks, playlists })) && free()) location.reload()
+  }
+  const seen = () => void renew()
   onSettled(() => {
     let id = 0
     const sized = () => {
       setWide(wideQuery.matches)
       setShort(shortQuery.matches)
     }
+    document.addEventListener("visibilitychange", seen)
     wideQuery.addEventListener("change", sized)
     shortQuery.addEventListener("change", sized)
     // Four times a second is plenty for a number people read.
@@ -263,6 +272,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     }
     untrack(tick)
     return () => {
+      document.removeEventListener("visibilitychange", seen)
       wideQuery.removeEventListener("change", sized)
       shortQuery.removeEventListener("change", sized)
       cancelAnimationFrame(id)
@@ -611,7 +621,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       class="flex h-full min-h-0 flex-col overflow-x-clip pt-[env(safe-area-inset-top)]"
     >
       <Show when={wide()}>
-        <nav class="flex gap-6 border-b px-4 pt-3" aria-label="Sections">
+        <nav class="flex items-center gap-6 border-b px-4 pt-3" aria-label="Sections">
+          <img src={mark} alt="Strength DJ" class="mr-1 h-6" />
           <For each={TABS}>
             {([id, name]) => (
               <button
@@ -638,7 +649,14 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
             when={playlist()}
             fallback={
               <>
-                <Title side={<Show when={!playlists.length}>{<SortMenu />}</Show>}>Library</Title>
+                <Title side={<Show when={!playlists.length}>{<SortMenu />}</Show>}>
+                  <span class="flex items-center gap-3">
+                    <Show when={!wide()}>
+                      <img src={mark} alt="" class="h-6" />
+                    </Show>
+                    Library
+                  </span>
+                </Title>
                 <Show when={playlists.length}>
                   <h2 class="px-4 pt-4 pb-1 text-[17px] font-bold">Playlists</h2>
                   <For each={playlists}>

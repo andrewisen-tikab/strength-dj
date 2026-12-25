@@ -137,6 +137,13 @@ boundary, as usual. A **Back to rest loop** button returns to the **Rest Loop**
 without starting a set. Seeking is off during a **Lead-in** or set, so a stray tap
 cannot disturb a lift.
 
+### On the home screen
+
+The **Player** can be added to the phone's home screen, where it opens without the
+browser around it. It has no reload button there, so it looks for a newer version
+or other tracks each time it is opened, and changes to them only when nothing is
+playing. It still needs a connection to open.
+
 ### Playback
 
 - Each **Track** downloads fully when picked, so losing signal does not interrupt

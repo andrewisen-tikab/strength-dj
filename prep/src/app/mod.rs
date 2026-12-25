@@ -195,6 +195,8 @@ pub struct Prep {
     engine: Engine,
     decks: [Deck; 2],
     active: usize,
+    /// The logo, for the title bar.
+    mark: Arc<Image>,
     two: bool,
     mode: Mode,
     part: Part,
@@ -319,6 +321,10 @@ impl Prep {
             engine: Engine::new(),
             decks: Default::default(),
             active: 0,
+            mark: Arc::new(Image::from_bytes(
+                ImageFormat::Png,
+                include_bytes!("../../assets/mark.png").to_vec(),
+            )),
             two: false,
             mode: Mode::Parts,
             part: Part::Rest,
@@ -1766,11 +1772,13 @@ impl Render for Prep {
                         .on_click(cx.listener(|s, i: &usize, _, cx| s.set_two(*i == 1, cx))),
                 )
                 .child(
-                    div()
+                    h_flex()
                         .flex_1()
-                        .text_center()
+                        .justify_center()
+                        .gap_2()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
+                        .child(img(self.mark.clone()).h(px(16.)).w(px(27.)).flex_none())
                         .child("Strength DJ"),
                 )
                 .child(
