@@ -4,14 +4,15 @@ import type { z } from "zod"
 import { Library, type Track } from "./schema"
 import { sketch, SKETCH_RATE } from "./sketch"
 
-async function get(url: string, signal: AbortSignal) {
-  const response = await fetch(url, { signal })
+async function get(url: string, signal: AbortSignal, cache: RequestCache = "default") {
+  const response = await fetch(url, { signal, cache })
   if (!response.ok) throw new Error(`${url} answered ${response.status}`)
   return response
 }
 
 async function getJson<T>(url: string, schema: z.ZodType<T>, signal: AbortSignal): Promise<T> {
-  const body: unknown = await (await get(url, signal)).json()
+  // Asks the server whether it changed, or a phone keeps showing the old tracks after a deploy.
+  const body: unknown = await (await get(url, signal, "no-cache")).json()
   return schema.parse(body)
 }
 
