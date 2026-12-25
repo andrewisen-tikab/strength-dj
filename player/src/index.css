@@ -10,6 +10,29 @@
   --color-played: #f50;
   --color-sub: #a0a0a0;
   --ease-out: cubic-bezier(.16, 1, .3, 1);
+  /* Lands a little too far and settles, like a plate set down. For things that move, never for fades. */
+  --ease-spring: linear(
+    0,
+    .101,
+    .319,
+    .561,
+    .771,
+    .926,
+    1.023,
+    1.071,
+    1.084,
+    1.075,
+    1.057,
+    1.037,
+    1.019,
+    1.006,
+    .998,
+    .994,
+    .993,
+    .995,
+    .998,
+    1
+  );
   --animate-appear: appear .3s var(--ease-out);
   @keyframes appear {
     from {
@@ -67,6 +90,81 @@
   }
 }
 
+/* Every button gives under the finger and springs back. Colours swap at once: a fade between
+   white and grey buttons would pass through text nobody can read. */
+button {
+  transition:
+    scale 0.4s var(--ease-spring),
+    opacity 0.2s var(--ease-out);
+}
+button.w-full {
+  --press: 0.98;
+}
+button:active:not(:disabled) {
+  scale: var(--press, 0.94);
+  transition-duration: 0.08s;
+  transition-timing-function: ease-out;
+}
+/* For labels that stay readable all the way between their colours. */
+button.tint {
+  transition:
+    scale 0.4s var(--ease-spring),
+    color 0.2s var(--ease-out);
+}
+
+/* Two icons in one place. The one that is off turns away. */
+.flip {
+  grid-area: 1 / 1;
+  transition:
+    scale 0.35s var(--ease-spring),
+    rotate 0.35s var(--ease-spring),
+    opacity 0.12s linear;
+}
+.flip:not([data-on]) {
+  scale: 0.4;
+  rotate: -60deg;
+  opacity: 0;
+}
+/* The tab that was picked hops. */
+.hop {
+  animation: hop 0.45s var(--ease-spring);
+}
+@keyframes hop {
+  from {
+    transform: translateY(5px) scale(0.86);
+  }
+}
+/* Controls that come and go. */
+.pop {
+  animation:
+    pop 0.4s var(--ease-spring),
+    appear 0.12s linear;
+}
+@keyframes pop {
+  from {
+    transform: scale(0.8);
+  }
+}
+/* The record slides out of its sleeve once the sleeve has landed. */
+.record {
+  animation: record 0.6s 0.15s var(--ease-spring) backwards;
+}
+@keyframes record {
+  from {
+    transform: translateX(-45%);
+  }
+}
+.cover-in {
+  animation:
+    appear 0.3s var(--ease-out),
+    cover-in 0.6s var(--ease-out);
+}
+@keyframes cover-in {
+  from {
+    transform: scale(1.06);
+  }
+}
+
 /* Black boxes that hug each line of a title. */
 .label {
   display: inline;
@@ -104,6 +202,44 @@
 .wash {
   clip-path: inset(0 calc(100% - 100% * var(--wash, 0)) 0 0);
 }
+/* When a set ends, the orange drops out of the picture like a bar being put down. */
+.wash[data-off] {
+  translate: 0 100%;
+  transition: translate 0.45s cubic-bezier(0.6, 0, 0.3, 1);
+}
+/* Start set lands: a ring of orange from the button, behind the countdown. */
+.burst {
+  animation:
+    burst 0.6s cubic-bezier(0.2, 0.6, 0.4, 1) forwards,
+    fade 0.6s ease-in forwards;
+}
+@keyframes burst {
+  from {
+    transform: scale(0);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* The whole card braces when a set starts, and kicks on the drop. */
+.brace {
+  --from: 0.975;
+  animation: land 0.5s var(--ease-spring);
+}
+.kick {
+  animation: kick 0.5s var(--ease-spring);
+}
+/* Not "land" again: a card that goes from one to the other would not start over. */
+@keyframes kick {
+  from {
+    transform: scale(1.035);
+  }
+}
 /* The countdown is read against this from its first frame, so it starts half dark. */
 .dim {
   animation: dim 0.15s var(--ease-out);
@@ -115,20 +251,20 @@
 }
 /* Bars rise from their centre line. */
 .rise {
-  animation: rise 0.5s var(--ease-out);
+  animation: rise 0.6s var(--ease-spring);
 }
 @keyframes rise {
   from {
     transform: scaleY(0.4);
   }
 }
-/* The last seconds of the countdown, and the word on the drop. Never faded: they are read at once. */
+/* Each second of the countdown, the last ones harder, and the word on the drop. Never faded: they are read at once. */
 .tick {
-  animation: land 0.3s var(--ease-out);
+  animation: land 0.35s var(--ease-spring);
 }
 .land {
   --from: 1.3;
-  animation: land 0.45s var(--ease-out);
+  animation: land 0.5s var(--ease-spring);
 }
 @keyframes land {
   from {
@@ -144,11 +280,13 @@
   transform: scaleY(calc(0.2 + 0.8 * var(--hit, 0)));
 }
 .swap {
-  animation: swap 0.2s var(--ease-out);
+  animation:
+    swap 0.35s var(--ease-spring),
+    appear 0.1s linear;
 }
 @keyframes swap {
   from {
-    transform: translateY(0.35em);
+    transform: translateY(var(--swap, 0.6em));
   }
 }
 
@@ -162,6 +300,13 @@
   }
   .soft {
     transition-duration: 0.2s !important;
+  }
+  button:active:not(:disabled) {
+    scale: none;
+    opacity: 0.7;
+  }
+  .burst {
+    display: none;
   }
   .animate-appear {
     animation-duration: 0.2s !important;

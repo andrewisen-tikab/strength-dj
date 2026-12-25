@@ -41,7 +41,7 @@ import {
   X,
 } from "./icons"
 import { barAt, beats, lasts, tempoText } from "./lead-in"
-import { calm, reorder } from "./motion"
+import { arrive, calm, fly, reorder } from "./motion"
 import { allAudio, audioQuery } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
 import { load, save } from "./storage"
@@ -136,10 +136,11 @@ const Nothing = (p: { query: string; children: JSX.Element }) => (
 const amount = (n: number) => `${n} ${n === 1 ? "track" : "tracks"}`
 
 /** The covers of the first four tracks, or of one if there are fewer. */
-const Cover = (p: { list: Track[]; class: string }) => (
+const Cover = (p: { list: Track[]; class: string; id: string }) => (
   <span
+    data-cover={p.id}
     class={cn(
-      "grid shrink-0 overflow-hidden rounded-[5px]",
+      "relative z-10 grid shrink-0 overflow-hidden rounded-[5px]",
       p.list.length >= 4 && "grid-cols-2",
       p.class,
     )}
@@ -371,6 +372,12 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           drop: "Set",
           paused: "Paused",
         }[mode()]
+  const status = createMemo(() => {
+    const n = next(),
+      drops = track().drops.length
+    if (n) return `Next: ${n.track.title}`
+    return live() && drops > 1 ? `${state()}, drop ${chosen() + 1} of ${drops}` : state()
+  })
   const sorted = createMemo(() => {
     const o = order(),
       p = playlist(),
@@ -384,12 +391,28 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     return q ? sorted().filter((t) => matches(t, q)) : sorted()
   })
   const orderName = (o: SortOrder) => (o === "added" && playlist() ? "Playlist order" : ORDER[o])
+  const cover = (id: string) => scroller.querySelector<HTMLElement>(`[data-cover="${id}"]`)
+  /** Goes into a playlist or back out. Its cover travels between the two pages. */
   const openPlaylist = (p: Playlist | undefined) => {
+    const id = String((p ?? playlist())?.id)
+    const from = cover(p ? id : "open")?.getBoundingClientRect()
     if (p) left = scroller.scrollTop
     setWithin("")
     setPlaylist(p)
     flush()
     scroller.scrollTop = p ? 0 : left
+    const to = cover(p ? "open" : id)
+    if (from && to) fly(to, from)
+    arrive(rows, 0, p ? 28 : -12)
+  }
+  /** Goes to another tab. Its page comes from the side the tab is on. */
+  const go = (id: Tab) => {
+    if (id === tab()) return
+    const place = (t: Tab) => TABS.findIndex(([other]) => other === t)
+    const side = Math.sign(place(id) - place(tab()))
+    setTab(id)
+    flush()
+    arrive(scroller, side * 28, 0)
   }
   const found = createMemo(() => {
     const q = query().trim()
@@ -407,7 +430,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       disabled={idle() && loading() !== undefined}
       onClick={toggle}
       class={cn(
-        "relative grid shrink-0 place-items-center rounded-full transition-transform outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white active:scale-95",
+        "relative grid shrink-0 place-items-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
         p.class,
       )}
     >
@@ -429,9 +452,12 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       </svg>
       <span class="grid size-[80%] place-items-center rounded-full bg-white text-black hover:bg-neutral-200">
         <Show when={!(idle() && loading())} fallback={<Spinner class="size-1/2" />}>
-          <Show when={playing()} fallback={<Play class="ml-[6%] size-1/2" />}>
+          <span class="flip grid size-full place-items-center" data-on={playing() ? undefined : ""}>
+            <Play class="ml-[6%] size-1/2" />
+          </span>
+          <span class="flip grid size-full place-items-center" data-on={playing() ? "" : undefined}>
             <Pause class="size-1/2" />
-          </Show>
+          </span>
         </Show>
       </span>
     </button>
@@ -454,7 +480,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
             <ItemMedia variant="image" class="relative size-16 rounded-[5px]">
               <img src={t.thumb} alt="" width="64" height="64" />
               <Show when={on() || loading() === t}>
-                <span class="absolute inset-0 grid place-items-center bg-black/60">
+                <span class="absolute inset-0 grid animate-appear place-items-center bg-black/60">
                   <Show when={loading() !== t} fallback={<Spinner class="size-6" />}>
                     <span class="flex h-5 items-end gap-[3px]" aria-hidden="true">
                       <For each={[1, 2, 3, 4]}>
@@ -519,7 +545,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         </Button>
         <p class="flex items-baseline gap-1.5">
           <span class="text-[88px] leading-none font-extrabold tracking-[-0.04em] tabular-nums">
-            {target()}
+            <For each={[target()]}>{(n) => <span class="tick inline-block">{n}</span>}</For>
           </span>
           <span class="text-lg font-bold text-sub">s</span>
         </p>
@@ -580,7 +606,10 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     </DropdownMenu>
   )
   const Browse = () => (
-    <section aria-label="Browse" class="flex h-full min-h-0 flex-col pt-[env(safe-area-inset-top)]">
+    <section
+      aria-label="Browse"
+      class="flex h-full min-h-0 flex-col overflow-x-clip pt-[env(safe-area-inset-top)]"
+    >
       <Show when={wide()}>
         <nav class="flex gap-6 border-b px-4 pt-3" aria-label="Sections">
           <For each={TABS}>
@@ -589,10 +618,10 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                 type="button"
                 aria-current={tab() === id ? "page" : undefined}
                 class={cn(
-                  "-mb-px h-11 border-b-2 text-[15px] font-bold outline-none focus-visible:outline-2 focus-visible:outline-white",
-                  tab() === id ? "border-white" : "border-transparent text-sub hover:text-white",
+                  "tint relative -mb-px h-11 text-[15px] font-bold outline-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-white after:transition-transform after:duration-300 after:ease-out focus-visible:outline-2 focus-visible:outline-white",
+                  tab() === id ? "after:scale-x-100" : "text-sub after:scale-x-0 hover:text-white",
                 )}
-                onClick={() => setTab(id)}
+                onClick={() => go(id)}
               >
                 {name}
               </button>
@@ -619,7 +648,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                         class="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white active:bg-white/10"
                         onClick={() => openPlaylist(p)}
                       >
-                        <Cover list={tracksOf(p)} class="size-16" />
+                        <Cover id={String(p.id)} list={tracksOf(p)} class="size-16" />
                         <span class="min-w-0">
                           <span class="block truncate text-[15px] leading-[21px] font-bold">
                             {p.name}
@@ -640,8 +669,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
             }
           >
             {(p) => (
-              <div class="animate-appear">
-                <div class="px-4 pt-3">
+              <div>
+                <div class="animate-appear px-4 pt-3">
                   <button
                     type="button"
                     aria-label="Back to library"
@@ -663,12 +692,12 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                   <div class="flex flex-col items-center bg-linear-to-b from-transparent via-white/20 to-transparent px-4 pt-8 pb-6 text-center">
                     <div class="relative -translate-x-6">
                       <span
-                        class="absolute inset-y-1 left-[45%] aspect-square rounded-full bg-[radial-gradient(circle,white_0_16%,#1b1b1b_16.5%_24%,#2a2a2a_24.5%,#161616_36%,#2a2a2a_36.5%,#161616_50%,#2a2a2a_50.5%,#161616_62%,#222_62.5%)]"
+                        class="record absolute inset-y-1 left-[45%] aspect-square rounded-full bg-[radial-gradient(circle,white_0_16%,#1b1b1b_16.5%_24%,#2a2a2a_24.5%,#161616_36%,#2a2a2a_36.5%,#161616_50%,#2a2a2a_50.5%,#161616_62%,#222_62.5%)]"
                         aria-hidden="true"
                       />
-                      <Cover list={tracksOf(p())} class="relative size-44 rounded-none" />
+                      <Cover id="open" list={tracksOf(p())} class="size-44 rounded-none" />
                     </div>
-                    <h1 class="mt-6 line-clamp-2 text-[26px] leading-8 font-extrabold tracking-[-0.02em]">
+                    <h1 class="mt-6 line-clamp-2 animate-appear text-[26px] leading-8 font-extrabold tracking-[-0.02em]">
                       {p().name}
                     </h1>
                     <p class="mt-1 text-[15px] text-white/80 tabular-nums">
@@ -769,7 +798,11 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       <div class="absolute inset-x-0 top-[24%] bottom-[34%] grid place-items-center">
         <Show when={mode() === "lead"} fallback={null}>
           <For each={[count()]}>
-            {(n) => <span class={cn("numeral", n <= 3 && "tick")}>{n}</span>}
+            {(n) => (
+              <span class="numeral tick" style={{ "--from": n <= 3 ? 1.18 : 1.04 }}>
+                {n}
+              </span>
+            )}
           </For>
         </Show>
       </div>
@@ -814,15 +847,13 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       class={cn(
         "relative min-h-0 flex-1 overflow-hidden rounded-[20px] bg-card",
         short() && "rounded-l-none",
+        mode() === "lead" && "brace",
+        mode() === "drop" && "kick",
       )}
     >
       <For each={[track()]}>
         {(t) => (
-          <img
-            src={t.cover}
-            alt=""
-            class={"absolute inset-0 size-full animate-appear object-cover"}
-          />
+          <img src={t.cover} alt="" class="cover-in absolute inset-0 size-full object-cover" />
         )}
       </For>
       <div class="absolute inset-x-0 bottom-0 h-56 bg-[linear-gradient(to_top,rgb(0_0_0/.82),rgb(0_0_0/.7)_45%,rgb(0_0_0/.5)_66%,rgb(0_0_0/.2)_84%,transparent)]" />
@@ -833,34 +864,40 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           live() ? "dim opacity-90 duration-0" : "soft opacity-0 duration-400",
         )}
       />
-      <div
-        class={cn(
-          // Only the fade may take time. The shape has to keep up with the clock.
-          "wash absolute inset-0 bg-played transition-opacity ease-out",
-          live() ? "opacity-100 duration-0" : "soft opacity-0 duration-400",
-        )}
-      />
+      <div class="wash absolute inset-0 bg-played" data-off={live() ? undefined : ""} />
+      <Show when={mode() === "lead"}>
+        <span
+          class="burst absolute -bottom-[60vmax] left-1/2 -ml-[60vmax] size-[120vmax] rounded-full bg-played"
+          aria-hidden="true"
+        />
+      </Show>
       <Show when={live()}>
         <Clock />
       </Show>
       <div class="absolute top-4 right-4 left-[max(1rem,env(safe-area-inset-left))] flex items-start justify-between gap-6 wide:top-6 wide:right-6 wide:left-6">
         <div class="min-w-0 pl-[.5em] text-[17px] wide:text-2xl">
-          <h1 class="line-clamp-3 font-bold">
-            <span class="label text-white">{track().title}</span>
-          </h1>
-          <p class="font-bold">
-            <span class="label text-[#b8b8b8]">{track().artist}</span>
-          </p>
-          <p class="mt-1 text-[15px]">
-            <span class="label text-[#b8b8b8]">
-              <Bars class="mr-2 inline size-4 align-[-2px]" />
-              {next()
-                ? `Next: ${next()?.track.title}`
-                : live() && track().drops.length > 1
-                  ? `${state()}, drop ${chosen() + 1} of ${track().drops.length}`
-                  : state()}
-            </span>
-          </p>
+          <For each={[track()]}>
+            {(t) => (
+              <div class="swap">
+                <h1 class="line-clamp-3 font-bold">
+                  <span class="label text-white">{t.title}</span>
+                </h1>
+                <p class="font-bold">
+                  <span class="label text-[#b8b8b8]">{t.artist}</span>
+                </p>
+              </div>
+            )}
+          </For>
+          <For each={[status()]}>
+            {(text) => (
+              <p class="swap mt-1 text-[15px]">
+                <span class="label text-[#b8b8b8]">
+                  <Bars class="mr-2 inline size-4 align-[-2px]" />
+                  {text}
+                </span>
+              </p>
+            )}
+          </For>
         </div>
         <Show when={!wide()}>
           <div class="flex shrink-0 flex-col items-center gap-3">
@@ -876,7 +913,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
               <Button
                 variant="onArt"
                 size="icon-touch"
-                class="flex-col gap-0 text-[11px] leading-3 font-bold tabular-nums"
+                class="pop flex-col gap-0 text-[11px] leading-3 font-bold tabular-nums"
                 aria-label={`Longest build-up, ${target()} seconds`}
                 onClick={() => setSheet(true)}
               >
@@ -913,26 +950,33 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           )}
         >
           <Show when={mode() === "free" && playing()}>
-            <Button
-              variant="onArt"
-              size="touch"
-              class="animate-appear"
-              onClick={() => engine.back()}
-            >
+            <Button variant="onArt" size="touch" class="pop" onClick={() => engine.back()}>
               <Undo2 />
               Back to rest loop
             </Button>
           </Show>
           <Show when={playing() && track().drops.length > 1}>
-            <div role="group" aria-label="Drop for the next set" class="flex rounded-full bg-black">
+            <div
+              role="group"
+              aria-label="Drop for the next set"
+              class="pop relative grid auto-cols-fr grid-flow-col rounded-full bg-black"
+            >
+              <span
+                class="absolute inset-y-0 left-0 rounded-full bg-white transition-transform duration-400 ease-spring"
+                style={{
+                  width: `${100 / track().drops.length}%`,
+                  transform: `translateX(${chosen() * 100}%)`,
+                }}
+                aria-hidden="true"
+              />
               <For each={track().drops}>
                 {(_, i) => (
                   <button
                     type="button"
                     aria-pressed={i() === chosen() ? "true" : "false"}
                     class={cn(
-                      "h-11 rounded-full px-4 text-[15px] font-bold outline-none focus-visible:outline-2 focus-visible:outline-white",
-                      i() === chosen() ? "bg-white text-black" : "text-sub hover:text-white",
+                      "tint relative h-11 rounded-full px-4 text-[15px] font-bold outline-none focus-visible:outline-2 focus-visible:outline-white",
+                      i() === chosen() ? "text-black" : "text-sub hover:text-white",
                     )}
                     onClick={() => engine.choose(i())}
                   >
@@ -955,15 +999,23 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           : "px-4 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] wide:px-1 wide:pt-3 wide:pb-0",
       )}
     >
-      <Show when={playing()}>
+      {/* Always there, so that the big button makes room for it instead of jumping. */}
+      <div
+        class={cn(
+          "grid shrink-0 place-items-center transition-all duration-400 ease-spring",
+          playing()
+            ? "size-16"
+            : cn("scale-50 opacity-0", short() ? "-mb-3 h-0 w-16" : "-mr-3 h-16 w-0"),
+        )}
+        inert={!playing()}
+      >
         <PlayCircle class="size-16" />
-      </Show>
+      </div>
       <Button
         variant={action().variant}
         size="action"
         class={cn(
-          // Its colours swap at once with the label. A fade would pass through unreadable greys.
-          "transition-transform",
+          "overflow-hidden [--press:.97]",
           short() ? "w-full flex-none" : "flex-1 wide:w-[min(20rem,45%)] wide:flex-none",
         )}
         disabled={idle() && loading() !== undefined}
@@ -1003,7 +1055,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const Mini = () => (
     <div
       class={cn(
-        "absolute inset-x-2 bottom-[calc(100%+0.375rem)] flex h-16 items-center gap-3 overflow-hidden rounded-full pr-2.5 pl-2.5 shadow-[0_8px_24px_rgb(0_0_0/.5)] ring-1 ring-white/15 ring-inset",
+        "absolute inset-x-2 bottom-[calc(100%+0.375rem)] flex h-16 items-center gap-3 overflow-hidden rounded-full pr-2.5 pl-2.5 shadow-[0_8px_24px_rgb(0_0_0/.5)] ring-1 ring-white/15 transition-[background-color] duration-300 ease-out ring-inset",
         live() ? "bg-played text-black" : "bg-[#262626]",
       )}
     >
@@ -1036,7 +1088,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         <Button
           variant={live() ? "onOrange" : "default"}
           size="touch"
-          class="relative transition-transform"
+          class="pop relative"
           onClick={() => action().run()}
         >
           <For each={[action().label]}>{(label) => <span class="swap">{label}</span>}</For>
@@ -1053,7 +1105,13 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         wide() && "grid grid-cols-[minmax(360px,420px)_1fr]",
       )}
     >
-      <div class="flex h-full min-h-0 flex-col" inert={!wide() && open()}>
+      <div
+        class={cn(
+          "flex h-full min-h-0 flex-col transition-[scale] duration-400 ease-out",
+          !wide() && open() && "scale-94",
+        )}
+        inert={!wide() && open()}
+      >
         <div class="min-h-0 flex-1">
           <Browse />
         </div>
@@ -1067,12 +1125,14 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                     type="button"
                     aria-current={tab() === id ? "page" : undefined}
                     class={cn(
-                      "flex flex-col items-center justify-center gap-0.5 rounded-lg text-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current [&_svg]:size-6",
+                      "tint flex flex-col items-center justify-center gap-0.5 rounded-lg text-xs outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current [&_svg]:size-6",
                       tab() === id ? "font-bold text-white" : "text-sub",
                     )}
-                    onClick={() => setTab(id)}
+                    onClick={() => go(id)}
                   >
-                    <Icon />
+                    <span class={tab() === id ? "hop" : ""}>
+                      <Icon />
+                    </span>
                     {name}
                   </button>
                 )}
