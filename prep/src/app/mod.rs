@@ -1778,7 +1778,7 @@ impl Render for Prep {
                         .gap_2()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(img(self.mark.clone()).h(px(16.)).w(px(27.)).flex_none())
+                        .child(img(self.mark.clone()).h(px(16.)).w(px(22.)).flex_none())
                         .child("Strength DJ"),
                 )
                 .child(

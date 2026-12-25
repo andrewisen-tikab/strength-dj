@@ -41,7 +41,7 @@ import {
   X,
 } from "./icons"
 import { barAt, beats, lasts, tempoText } from "./lead-in"
-import mark from "./logo/mark.svg"
+import mark from "./logo/mark.png"
 import { arrive, calm, fly, reorder } from "./motion"
 import { allAudio, audioQuery } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"

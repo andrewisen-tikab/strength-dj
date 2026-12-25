@@ -5,7 +5,7 @@ import { ZodError } from "zod"
 import { Button } from "~/components/ui/button"
 import { Spinner } from "~/components/ui/spinner"
 
-import mark from "./logo/mark.svg"
+import mark from "./logo/mark.png"
 import { Player } from "./Player"
 import { libraryQuery } from "./queries"
 

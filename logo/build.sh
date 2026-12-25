@@ -1,11 +1,11 @@
 #!/bin/bash
-# Makes the icons of both apps from logo.png, the picture, and mark.svg, the same logo without its
-# glow for small sizes. Needs rsvg-convert (brew install librsvg).
+# Makes the icons of both apps from logo.png. The other files here place it: mark.svg crops it for
+# use inside the apps. Needs rsvg-convert (brew install librsvg).
 set -euo pipefail
 cd "$(dirname "$0")"
 web=../player/src/logo mac=../prep/assets
 mkdir -p $web
-cp mark.svg $web/mark.svg
+rsvg-convert -h 240 mark.svg -o $web/mark.png
 rsvg-convert -w 180 home.svg -o $web/icon-180.png
 rsvg-convert -w 192 home.svg -o $web/icon-192.png
 rsvg-convert -w 512 home.svg -o $web/icon-512.png
