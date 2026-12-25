@@ -1,0 +1,41 @@
+[package]
+name = "strength-dj"
+description = "Prepares tracks for the Strength DJ Player"
+version = "0.1.0"
+edition = "2024"
+# Older ones cannot build GPUI. This is what it is made and tested with.
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+anyhow = "1"
+cpal = "0.18"
+gpui-kit = { version = "1.1", default-features = false, features = ["gpui-pre", "component", "assets"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+lofty = "0.22"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+unicode-normalization = "0.1"
+
+[features]
+# Lets a script click through the app and take screenshots.
+driver = ["gpui-kit/driver"]
+
+[dev-dependencies]
+tempfile = "3"
+
+# Clicks through the real app. Run it with: cargo test --features driver --test app
+[[test]]
+name = "app"
+required-features = ["driver"]
+
+# Decoding and analysis are far too slow without optimisation.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+strip = true

@@ -1,0 +1,41 @@
+{
+  "about": "Checked by both apps, so that a preview on the Mac matches the Player. Times are in seconds.",
+  "tracks": {
+    "steady": [{"bar": 0, "at": 0, "bpm": 128}],
+    "varied": [{"bar": 0, "at": 0.5, "bpm": 120}, {"bar": 16, "at": 32.5, "bpm": 96}, {"bar": 32, "at": 72.5, "bpm": 160}],
+    "cut short": [{"bar": 0, "at": 0.5, "bpm": 120}, {"bar": 16, "at": 31.9, "bpm": 96}]
+  },
+  "bars": [
+    {"track": "steady", "bar": 8, "at": 15},
+    {"track": "varied", "bar": 15, "at": 30.5},
+    {"track": "varied", "bar": 16, "at": 32.5},
+    {"track": "varied", "bar": 17, "at": 35},
+    {"track": "varied", "bar": 32, "at": 72.5},
+    {"track": "varied", "bar": 33, "at": 74},
+    {"track": "cut short", "bar": 16, "at": 31.9}
+  ],
+  "plans": [
+    {"name": "leaves on the next phrase line when that is long enough", "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 32.5, "least": 20, "looping": true, "join": 5, "drop": 20, "skip": 0},
+    {"name": "waits a phrase when on the line", "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 30, "least": 20, "looping": true, "join": 7.5, "drop": 22.5, "skip": 0},
+    {"name": "rests on, a phrase at a time, until the lead-in is long enough", "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 32.5, "least": 30, "looping": true, "join": 20, "drop": 35, "skip": 0},
+    {"name": "keeps a lead-in that is exactly long enough", "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 30, "least": 30, "looping": true, "join": 15, "drop": 30, "skip": 0},
+    {"name": "goes around the rest loop more than once", "track": "steady", "rest": [8, 16], "build": [40, 48], "position": 15, "least": 60, "looping": true, "join": 45, "drop": 60, "skip": 0},
+    {"name": "enters a long build-up partway", "track": "steady", "rest": [8, 24], "build": [32, 48], "position": 36, "least": 15, "looping": true, "join": 1.5, "drop": 16.5, "skip": 8},
+    {"name": "plays all of a build-up that would be too short partway", "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 36, "least": 10, "looping": true, "join": 1.5, "drop": 16.5, "skip": 0},
+    {"name": "times the rest loop and the build-up at their own tempos", "track": "varied", "rest": [0, 16], "build": [32, 40], "position": 5.5, "least": 30, "looping": true, "join": 19, "drop": 31, "skip": 0},
+    {"name": "starts the rest loop over at its own tempo", "track": "varied", "rest": [0, 16], "build": [32, 40], "position": 32.4, "least": 30, "looping": true, "join": 24.1, "drop": 36.1, "skip": 0},
+    {"name": "plays on past the rest loop when not looping", "track": "varied", "rest": [0, 16], "build": [32, 40], "position": 32.4, "least": 20, "looping": false, "join": 10.1, "drop": 22.1, "skip": 0},
+    {"name": "goes back to the rest loop from after it", "track": "varied", "rest": [0, 16], "build": [32, 40], "position": 32.4, "least": 30, "looping": false, "join": 18.1, "drop": 30.1, "skip": 0, "back": 10.1},
+    {"name": "plays on to the end of the rest loop before it goes back", "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 32.5, "least": 30, "looping": false, "join": 20, "drop": 35, "skip": 0, "back": 12.5},
+    {"name": "times a build-up that crosses a tempo change", "track": "varied", "rest": [0, 16], "build": [28, 36], "position": 5.5, "least": 30, "looping": true, "join": 19, "drop": 35, "skip": 0},
+    {"name": "rests on from the verse into the rest loop", "track": "steady", "rest": [24, 40], "build": [40, 48], "position": 32.5, "least": 30, "looping": true, "join": 20, "drop": 35, "skip": 0}
+  ],
+  "entries": [
+    {"name": "comes in over the last bars of the intro", "track": "steady", "intro": 16, "rest": 24, "at": 24.375, "fade": 5.625},
+    {"name": "needs no more bars than the fade", "track": "varied", "intro": 8, "rest": 16, "at": 12.5, "fade": 4},
+    {"name": "goes at the tempo of the intro", "track": "varied", "intro": 32, "rest": 32, "at": 67.5, "fade": 5},
+    {"name": "starts at the first bar of a very short intro", "track": "steady", "intro": 1, "rest": 8, "at": 0, "fade": 4},
+    {"name": "starts in a rest loop that begins during the intro", "track": "steady", "intro": 16, "rest": 8, "at": 15, "fade": 4},
+    {"name": "starts in the rest loop without an intro", "track": "steady", "intro": null, "rest": 8, "at": 15, "fade": 4}
+  ]
+}

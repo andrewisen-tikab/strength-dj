@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>Strength DJ</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" type="image/png" href="/src/logo/icon-192.png" />
+    <!-- For the home screen. The picture on an iPhone comes from the first, the rest from the second. -->
+    <link rel="apple-touch-icon" href="/src/logo/icon-180.png" />
+    <link rel="manifest" href="/src/logo/manifest.json" />
+    <!-- Opens without the browser around it, also on phones that skip the manifest. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Strength DJ" />
+    <!-- Lets the cover reach the top of the screen, behind the clock. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <!-- The tracks are for one person, so search engines are asked to stay away. -->
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#121212" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

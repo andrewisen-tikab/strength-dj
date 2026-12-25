@@ -1,0 +1,786 @@
+@layer ui-sdk;
+
+@import "tailwindcss";
+@import "./solid-ui.css";
+@import "@fontsource-variable/hanken-grotesk";
+
+@theme {
+  --breakpoint-wide: 56rem;
+  --font-sans: "Hanken Grotesk Variable", system-ui, sans-serif;
+  --color-played: #f50;
+  --color-sub: #a0a0a0;
+  --ease-out: cubic-bezier(.16, 1, .3, 1);
+  /* Lands a little too far and settles, like a plate set down. For things that move, never for fades. */
+  --ease-spring: linear(
+    0,
+    .101,
+    .319,
+    .561,
+    .771,
+    .926,
+    1.023,
+    1.071,
+    1.084,
+    1.075,
+    1.057,
+    1.037,
+    1.019,
+    1.006,
+    .998,
+    .994,
+    .993,
+    .995,
+    .998,
+    1
+  );
+  --animate-appear: appear .3s var(--ease-out);
+  @keyframes appear {
+    from {
+      opacity: 0;
+    }
+  }
+}
+.dark {
+  --background: #121212;
+  --foreground: #fff;
+  --card: #1c1c1c;
+  --card-foreground: #fff;
+  --popover: #242424;
+  --popover-foreground: #fff;
+  --primary: #fff;
+  --primary-foreground: #121212;
+  --secondary: #303030;
+  --secondary-foreground: #fff;
+  --muted: #262626;
+  --muted-foreground: #a0a0a0;
+  --accent: #303030;
+  --accent-foreground: #fff;
+  --border: #303030;
+  --input: #303030;
+  --ring: #fff;
+}
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+  }
+  body {
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+    background: #121212;
+    caret-color: #fff;
+    scrollbar-color: #4a4a4a transparent;
+  }
+  ::selection {
+    background: #fff;
+    color: #000;
+  }
+  [data-slot="slider-thumb"]::before {
+    content: "";
+    position: absolute;
+    inset: -14px -10px;
+  }
+  button {
+    touch-action: manipulation;
+  }
+  input[type="search"]::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
+/* Every button gives under the finger and springs back. Colours swap at once: a fade between
+   white and grey buttons would pass through text nobody can read. */
+button {
+  transition:
+    scale 0.4s var(--ease-spring),
+    opacity 0.2s var(--ease-out),
+    background-color 0.2s var(--ease-out),
+    color var(--ink, 0.2s) var(--ease-out);
+}
+/* The label is replaced along with the colours here, so its ink has to be right from the start. */
+button[data-size="action"] {
+  --ink: 0s;
+}
+button.w-full {
+  --press: 0.98;
+}
+button:active:not(:disabled) {
+  scale: var(--press, 0.94);
+  transition-duration: 0.08s;
+  transition-timing-function: ease-out;
+}
+/* What is on its way out. It has arrived long ago, so it must not do that again. */
+.still,
+.still * {
+  animation: none !important;
+}
+
+/* Two icons in one place. The one that is off turns away. */
+.flip {
+  grid-area: 1 / 1;
+  transition:
+    scale 0.35s var(--ease-spring),
+    rotate 0.35s var(--ease-spring),
+    opacity 0.12s linear;
+}
+.flip:not([data-on]) {
+  scale: 0.4;
+  rotate: -60deg;
+  opacity: 0;
+}
+/* The tab that was picked hops. */
+.hop {
+  animation: hop 0.45s var(--ease-spring);
+}
+@keyframes hop {
+  from {
+    transform: translateY(5px) scale(0.86);
+  }
+}
+/* Controls that come and go. */
+.pop {
+  animation:
+    pop 0.4s var(--ease-spring),
+    appear 0.12s linear;
+}
+@keyframes pop {
+  from {
+    transform: scale(0.8);
+  }
+}
+/* The record slides out of its sleeve once the sleeve has landed. */
+.record {
+  animation: record 0.6s 0.15s var(--ease-spring) backwards;
+}
+@keyframes record {
+  from {
+    transform: translateX(-45%);
+  }
+}
+.cover-in {
+  animation:
+    appear 0.3s var(--ease-out),
+    cover-in 0.6s var(--ease-out);
+}
+@keyframes cover-in {
+  from {
+    transform: scale(1.12);
+  }
+}
+
+/* The next track, from the side it is on in the list. */
+.push-in {
+  animation: push-in 0.55s var(--ease-out);
+}
+@keyframes push-in {
+  from {
+    transform: translateX(calc(100% * var(--way)));
+  }
+}
+.title-in {
+  animation:
+    title-in 0.5s var(--ease-spring) backwards,
+    appear 0.2s linear backwards;
+  animation-delay: var(--late, 0s);
+}
+@keyframes title-in {
+  from {
+    transform: translateX(calc(48px * var(--way, 0)))
+      translateY(calc(0.7em * (1 - var(--way, 0) * var(--way, 0))));
+  }
+}
+/* A track's own colour, which can fade into the next one's. */
+@property --tint {
+  syntax: "<color>";
+  inherits: false;
+  initial-value: transparent;
+}
+.tinted {
+  background: linear-gradient(90deg, var(--tint), transparent 60%);
+  transition:
+    --tint 0.5s var(--ease-out),
+    opacity 0.3s var(--ease-out);
+}
+[data-slot="slider"] .bg-primary {
+  background: var(--color-played);
+}
+/* The slider glides to a new value, but sticks to a finger that drags it. */
+[data-slot="slider"]:not([data-dragging]) :is([data-slot="slider-thumb"], .bg-primary) {
+  transition: all 0.3s var(--ease-spring);
+}
+
+/* The player lives in the mini player. It grows out of it, and shrinks back into it. */
+.sheet {
+  translate: 0 0;
+  clip-path: inset(0 0 0 0 round 0px);
+  transition:
+    translate 0.5s var(--ease-out),
+    clip-path 0.5s var(--ease-out);
+}
+.sheet[data-closed] {
+  translate: 0 calc(100% - 126px - env(safe-area-inset-bottom));
+  clip-path: inset(0 8px calc(100% - 64px) 8px round 32px);
+  visibility: hidden;
+  transition:
+    translate 0.42s cubic-bezier(0.5, 0, 0.2, 1),
+    clip-path 0.42s cubic-bezier(0.5, 0, 0.2, 1),
+    visibility 0s 0.42s;
+}
+/* It is orange while it is small, so that the two never show through each other. */
+.skin {
+  opacity: 0;
+  transition: opacity 0.4s 0.05s var(--ease-out);
+}
+.sheet[data-closed] > .skin {
+  opacity: 1;
+  transition: opacity 0.3s ease-in;
+}
+/*
+ * In the hand it goes as far as --pull says: 0 for the whole screen, 1 for the mini player. Letting
+ * go takes this away again, and it moves on by itself from there.
+ */
+[data-drag="sheet"] {
+  & .sheet {
+    translate: 0 calc(var(--pull) * (100% - 126px - env(safe-area-inset-bottom)));
+    clip-path: inset(
+      0 calc(var(--pull) * 8px) calc(var(--pull) * (100% - 64px)) calc(var(--pull) * 8px) round
+        calc(var(--pull) * 32px)
+    );
+    visibility: visible;
+    transition: none;
+  }
+  & .sheet > .skin {
+    opacity: calc(var(--pull) * 2.5 - 1.5);
+    transition: none;
+  }
+  & .behind {
+    scale: calc(0.94 + 0.06 * var(--pull));
+    transition: none;
+  }
+}
+/*
+ * The covers follow a finger sideways, and slide the rest of the way together,
+ * also one that comes in halfway through. --aside is where they are going.
+ */
+@property --slide {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.slider {
+  --slide: var(--aside, 0px);
+  transition: --slide 0.55s var(--ease-out);
+}
+[data-drag="cover"] .slider {
+  transition: none;
+}
+.slides {
+  translate: var(--slide);
+}
+/* The mini player catches it. */
+.caught {
+  animation: caught 0.7s 0.4s var(--ease-spring) backwards;
+}
+@keyframes caught {
+  from {
+    background-color: var(--color-played);
+    transform: scale(0.96, 0.84);
+  }
+}
+/* Arrows lean the way they lead. */
+.lean svg {
+  transition:
+    translate 0.4s var(--ease-spring),
+    color 0.3s;
+}
+.lean:active svg {
+  translate: var(--lean);
+  color: var(--color-played);
+  transition-duration: 0.08s;
+}
+button[data-size="action"]:active:not(:disabled) {
+  background-color: var(--color-played);
+  color: #000;
+}
+.spin {
+  animation: spin 3s linear infinite;
+}
+.spin:not([data-on]) {
+  animation-play-state: paused;
+}
+
+/* The frame loop writes how much of a track has loaded, 0 to 1. */
+.loaded {
+  clip-path: inset(0 calc(100% - 100% * var(--load, 0)) 0 0);
+}
+
+/* Black boxes that hug each line of a title. */
+.label {
+  display: inline;
+  background: #000;
+  padding: 0.28em 0.5em;
+  line-height: 1.72;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Values the frame loop writes on the root element: --ring and --front, 0 to 1. */
+.ring {
+  stroke-dasharray: calc(100px * var(--ring, 0)) 200px;
+}
+.front {
+  clip-path: inset(0 calc(100% - 100% * var(--front, 0)) 0 0);
+}
+.clock {
+  container-type: size;
+}
+.numeral {
+  /* Its own layer. Digits poke out of their box and could leave a speck behind as they change. */
+  will-change: transform;
+  font-size: min(74cqw, 50cqh);
+  line-height: 0.78;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+.lift {
+  font-size: min(47cqw, 42cqh);
+}
+
+/* The set's orange. It keeps its last shape while it fades, so leaving doesn't cut to the cover. */
+.wash {
+  clip-path: inset(0 calc(100% - 100% * var(--wash, 0)) 0 0);
+}
+/* When a set ends, the orange drops out of the picture like a bar being put down. */
+.wash[data-off] {
+  translate: 0 100%;
+  transition: translate 0.45s cubic-bezier(0.6, 0, 0.3, 1);
+}
+/* Start set lands: a ring of orange from the button, behind the countdown. */
+.burst {
+  animation:
+    burst 0.6s cubic-bezier(0.2, 0.6, 0.4, 1) forwards,
+    fade 0.6s ease-in forwards;
+}
+@keyframes burst {
+  from {
+    transform: scale(0);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+  }
+}
+/* The whole card braces when a set starts, and kicks on the drop. */
+.brace {
+  --from: 0.975;
+  animation: land 0.5s var(--ease-spring);
+}
+.kick {
+  animation: kick 0.5s var(--ease-spring);
+}
+/* Not "land" again: a card that goes from one to the other would not start over. */
+@keyframes kick {
+  from {
+    transform: scale(1.035);
+  }
+}
+/* The countdown is read against this from its first frame, so it starts half dark. */
+.dim {
+  animation: dim 0.15s var(--ease-out);
+}
+@keyframes dim {
+  from {
+    opacity: 0.6;
+  }
+}
+/* Bars rise from their centre line. */
+.rise {
+  animation: rise 0.6s var(--ease-spring);
+}
+@keyframes rise {
+  from {
+    transform: scaleY(0);
+  }
+}
+/* Each second of the countdown, the last ones harder, and the word on the drop. Never faded: they are read at once. */
+.tick {
+  animation: land 0.35s var(--ease-spring);
+}
+.slam {
+  animation: slam 0.42s var(--ease-spring);
+}
+@keyframes slam {
+  from {
+    transform: scale(var(--from)) rotate(var(--tilt));
+  }
+}
+.letter {
+  /*
+   * --low, --mid and --high are how much is heard of each band. The bass sizes the word, above;
+   * voices and synths open it up, and the hi-hats rattle it. These are properties of their own, so
+   * that a flare can move the same letter.
+   */
+  display: inline-block;
+  translate: calc((var(--nth) - 1.5) * 0.055em * var(--mid, 0)) calc(-9% * var(--hit, 0));
+  rotate: calc(var(--odd) * 4deg * var(--high, 0));
+}
+/*
+ * The flares, one on every second bar. --beat-time is how long a beat lasts, so that they keep to
+ * the music, --missed how much of a flare has been heard by its first frame, and --power how much
+ * is going on in its bars, around 1.
+ */
+/* Letters. Each turns around on its own beat, */
+.flare-spin {
+  animation: spin-letter var(--beat-time) calc(var(--nth) * var(--beat-time) - var(--missed))
+    var(--ease-out) backwards;
+}
+@keyframes spin-letter {
+  from {
+    transform: perspective(3em) rotateY(calc(var(--way) * -360deg));
+  }
+  to {
+    transform: perspective(3em) rotateY(0deg);
+  }
+}
+/* goes head over heels, */
+.flare-tumble {
+  animation: tumble calc(1.5 * var(--beat-time))
+    calc(var(--nth) * var(--beat-time) / 2 - var(--missed)) var(--ease-out) backwards;
+}
+@keyframes tumble {
+  from {
+    transform: perspective(3em) rotateX(calc(var(--way) * 360deg));
+  }
+  to {
+    transform: perspective(3em) rotateX(0deg);
+  }
+}
+/* rolls around in place, */
+.flare-cartwheel {
+  animation: cartwheel calc(1.5 * var(--beat-time))
+    calc(var(--nth) * var(--beat-time) / 2 - var(--missed)) var(--ease-spring) backwards;
+}
+@keyframes cartwheel {
+  from {
+    transform: rotate(calc(var(--way) * -360deg));
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+/* takes a leap on its own beat, */
+.flare-leap {
+  animation: leap var(--beat-time) calc(var(--nth) * var(--beat-time) - var(--missed));
+}
+@keyframes leap {
+  from {
+    transform: none;
+    animation-timing-function: cubic-bezier(0.1, 0.7, 0.4, 1);
+  }
+  45% {
+    transform: translateY(calc(-62% * var(--power))) rotate(calc(var(--way) * 14deg));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  85% {
+    transform: scale(1.08, 0.86) translateY(8%);
+  }
+  to {
+    transform: none;
+  }
+}
+/* is thrown to its own side and pulled back, */
+.flare-scatter {
+  animation: scatter calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes scatter {
+  from {
+    transform: none;
+    animation-timing-function: var(--ease-spring);
+  }
+  25%,
+  60% {
+    transform: translate(
+        calc((var(--nth) - 1.5) * 0.14em),
+        calc(var(--odd) * var(--way) * 0.42em * var(--power))
+      )
+      rotate(calc(var(--odd) * var(--way) * 22deg * var(--power)));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  75%,
+  to {
+    transform: none;
+  }
+}
+/* or drops out of the picture and comes back in from the other end. */
+.flare-fall {
+  animation: fall-through calc(2 * var(--beat-time))
+    calc(var(--nth) * var(--beat-time) / 2 - var(--missed));
+}
+@keyframes fall-through {
+  from {
+    transform: none;
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  49.9% {
+    transform: translateY(calc(var(--way) * 100cqh));
+    animation-timing-function: step-end;
+  }
+  50% {
+    transform: translateY(calc(var(--way) * -100cqh));
+    animation-timing-function: var(--ease-spring);
+  }
+  to {
+    transform: none;
+  }
+}
+/* The whole word. It comes down on the first beat and the third, tilted either way, */
+.flare-slam-twice {
+  animation: slam-twice calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes slam-twice {
+  from {
+    transform: scale(calc(1 + 0.7 * var(--power))) rotate(calc(var(--way) * -9deg));
+    animation-timing-function: var(--ease-spring);
+  }
+  25%,
+  49.9% {
+    transform: none;
+    animation-timing-function: step-end;
+  }
+  50% {
+    transform: scale(calc(1 + 0.7 * var(--power))) rotate(calc(var(--way) * 9deg));
+    animation-timing-function: var(--ease-spring);
+  }
+  75%,
+  to {
+    transform: none;
+  }
+}
+/* does a rep: down for two beats, and up on the third, */
+.flare-rep {
+  transform-origin: bottom;
+  animation: rep calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes rep {
+  from {
+    transform: none;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
+  }
+  50% {
+    transform: scale(1.12, calc(1 - 0.55 * var(--power)));
+    animation-timing-function: cubic-bezier(0.1, 0.8, 0.3, 1);
+  }
+  65% {
+    transform: scale(0.94, calc(1 + 0.4 * var(--power)));
+    animation-timing-function: var(--ease-spring);
+  }
+  to {
+    transform: none;
+  }
+}
+/* or rocks from side to side with the beat. */
+.flare-sway {
+  animation: sway calc(4 * var(--beat-time)) calc(-1 * var(--missed)) ease-in-out;
+}
+@keyframes sway {
+  from,
+  to {
+    transform: none;
+  }
+  12.5%,
+  62.5% {
+    transform: rotate(calc(var(--way) * 10deg * var(--power)));
+  }
+  37.5%,
+  87.5% {
+    transform: rotate(calc(var(--way) * -10deg * var(--power)));
+  }
+}
+/* Orange on black opens on the bar line, and is shut again by the next one: as a circle, */
+.inverse {
+  clip-path: circle(0 at 50% var(--at));
+}
+.flare-circle {
+  animation: circle calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes circle {
+  from {
+    clip-path: circle(0 at 50% var(--at));
+    animation-timing-function: var(--ease-out);
+  }
+  25%,
+  75% {
+    clip-path: circle(150cqmax at 50% var(--at));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  to {
+    clip-path: circle(0 at 50% var(--at));
+  }
+}
+/* straight across, in at one side and out at the other, */
+.flare-wipe {
+  animation: wipe calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes wipe {
+  from {
+    clip-path: inset(0 calc(50% + var(--way) * 50%) 0 calc(50% - var(--way) * 50%));
+    animation-timing-function: var(--ease-out);
+  }
+  25%,
+  75% {
+    clip-path: inset(0 0% 0 0%);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  to {
+    clip-path: inset(0 calc(50% - var(--way) * 50%) 0 calc(50% + var(--way) * 50%));
+  }
+}
+/* or from a slit, which lies down or stands up. */
+.flare-split {
+  animation: split calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes split {
+  from,
+  to {
+    clip-path: inset(calc(25% + var(--way) * 25%) calc(25% - var(--way) * 25%));
+    animation-timing-function: var(--ease-out);
+  }
+  25%,
+  75% {
+    clip-path: inset(0% 0%);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+}
+/* Copies of the word, which spring out and fold back in: in a leaning stack, */
+.copy {
+  opacity: 0;
+}
+.flare-echo {
+  animation: echo calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes echo {
+  from {
+    transform: none;
+    opacity: 0.45;
+    animation-timing-function: var(--ease-spring);
+  }
+  25%,
+  75% {
+    transform: translate(
+      calc(var(--way) * var(--step) * 14% * var(--power)),
+      calc(var(--step) * 82%)
+    );
+    opacity: calc(0.6 - 0.22 * var(--far));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  to {
+    transform: none;
+    opacity: 0;
+  }
+}
+/* or ever larger, twisting towards you. */
+.flare-tunnel {
+  animation: tunnel calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes tunnel {
+  from {
+    transform: none;
+    opacity: 0.4;
+    animation-timing-function: var(--ease-spring);
+  }
+  25%,
+  75% {
+    transform: scale(calc(1 + 0.5 * var(--far) * var(--power)))
+      rotate(calc(var(--way) * var(--far) * 9deg));
+    opacity: calc(0.4 - 0.1 * var(--far));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  to {
+    transform: none;
+    opacity: 0;
+  }
+}
+/* The word goes up like the bar: every letter from below, stretched, and a little too high. */
+.flare-hoist {
+  transform-origin: bottom;
+  animation: hoist 0.6s calc(var(--nth) * 45ms - var(--missed, 0s)) var(--ease-spring) backwards;
+}
+@keyframes hoist {
+  from {
+    transform: translateY(70%) scaleY(0.35);
+  }
+}
+.shock {
+  opacity: 0;
+  animation: shock 0.75s var(--late) cubic-bezier(0.1, 0.7, 0.3, 1);
+}
+@keyframes shock {
+  from {
+    transform: scale(0.12);
+    border-width: 60px;
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1);
+    border-width: 2px;
+    opacity: 0;
+  }
+}
+@keyframes land {
+  from {
+    transform: scale(var(--from, 1.12));
+  }
+}
+/* The frame loop writes --beat and --beat-1 to --beat-4 on the root element, 1 as a beat hits. */
+.pulse {
+  transform: scale(calc(1 + 0.02 * var(--beat, 0) + 0.13 * var(--low, 0)));
+}
+.level {
+  transform-origin: bottom;
+  transform: scaleY(calc(0.2 + 0.8 * var(--hit, 0)));
+}
+.swap {
+  animation:
+    swap 0.35s var(--ease-spring),
+    appear 0.1s linear;
+}
+@keyframes swap {
+  from {
+    transform: translateY(var(--swap, 0.6em));
+  }
+}
+
+/* Less movement: nothing slides or scales, but changes of state still fade. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-delay: 0s !important;
+  }
+  .soft {
+    transition-duration: 0.2s !important;
+  }
+  button:active:not(:disabled) {
+    scale: none;
+    opacity: 0.7;
+  }
+  .burst {
+    display: none;
+  }
+  .animate-appear {
+    animation-duration: 0.2s !important;
+  }
+  .animate-spin {
+    animation-duration: 2s !important;
+  }
+}

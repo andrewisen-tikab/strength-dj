@@ -1,0 +1,351 @@
+// Plays a track as rest loop -> build-up -> drop section (looped), joining only on phrase lines.
+import { measure, type Spectrum } from "./bands"
+import { barAt, type Bars, entry, planLeadIn, untilBar } from "./lead-in"
+import { cutLoop } from "./loop"
+import type { Drop, Track } from "./schema"
+
+export type Mode = "rest" | "free" | "lead" | "drop" | "paused"
+/** Seconds in the track. */
+type Span = readonly [from: number, to: number]
+type Voice = {
+  src: AudioBufferSourceNode
+  gain: GainNode
+  at: number
+  off: number
+  loop: Span | undefined
+}
+
+const LEVEL = 0.85
+const SHORT = 0.05
+const CLICK = 0.012
+
+/** Asks Safari to keep playing when the phone is locked, and with the silent switch on. */
+function playInBackground() {
+  if (!("audioSession" in navigator)) return
+  const session: unknown = navigator.audioSession
+  if (typeof session === "object" && session !== null) Reflect.set(session, "type", "playback")
+}
+
+export class Engine {
+  mode: Mode = "rest"
+  /** Which of the track's drops the next set leads to, or the current one is on. */
+  chosen = 0
+  joinAt = 0
+  dropAt = 0
+  dropFrom = 0
+  /** The bands of the drop section, once they have been measured. */
+  spectrum: Spectrum | undefined
+  private ctx: AudioContext | undefined
+  private audio: AudioBuffer | undefined
+  private a: Voice | undefined
+  /** What plays until `a` takes over, when a lead-in goes back to the rest loop. */
+  private out: Voice | undefined
+  private b: Voice | undefined
+  private timer = 0
+  private measuring = 0
+  private interrupted = false
+
+  constructor(
+    public track: Track,
+    private changed: () => void,
+  ) {}
+
+  get now() {
+    return this.ctx?.currentTime ?? 0
+  }
+
+  /** Seconds before what is playing now reaches the ears, which is a lot over Bluetooth. */
+  get delay() {
+    return this.ctx && "outputLatency" in this.ctx ? this.ctx.outputLatency : 0
+  }
+
+  /** Call this directly from a tap: Safari only starts audio from one. */
+  unlock() {
+    if (!this.ctx) {
+      playInBackground()
+      const ctx = new AudioContext({ latencyHint: "interactive" })
+      ctx.addEventListener("statechange", () => this.stateChanged(ctx.state === "running"))
+      document.addEventListener("visibilitychange", () => {
+        if (this.interrupted && !document.hidden) void ctx.resume()
+      })
+      this.ctx = ctx
+    }
+    void this.ctx.resume()
+    return this.ctx
+  }
+
+  /** A phone call or another app can stop the audio. Afterwards, pick up in the rest loop. */
+  private stateChanged(running: boolean) {
+    if (running && this.interrupted) {
+      this.interrupted = false
+      this.resume()
+    } else if (!running && this.a) {
+      this.pause()
+      this.interrupted = true
+    }
+  }
+
+  get drop(): Drop {
+    return this.track.drops[this.chosen] ?? this.track.drops[0]
+  }
+
+  private span([from, to]: Bars): Span {
+    return [barAt(this.track, from), barAt(this.track, to)]
+  }
+
+  private voice(at: number, off: number, loop?: Span, fade = CLICK): Voice | undefined {
+    if (!this.audio) return undefined
+    const ctx = this.unlock()
+    const src = ctx.createBufferSource()
+    const gain = ctx.createGain()
+    // Where the voice's own audio starts in the track.
+    let origin = 0
+    let buffer = this.audio
+    if (loop) {
+      // Repeating the whole track needs no blend, and would copy all of it.
+      if (loop[0] > 0) [buffer, origin] = this.cut(this.audio, Math.min(off, loop[0]), loop)
+      src.loop = true
+      src.loopStart = Math.max(0, loop[0] - origin)
+      src.loopEnd = loop[1] - origin
+    }
+    // Can only be set once.
+    src.buffer = buffer
+    src.connect(gain).connect(ctx.destination)
+    const start = Math.max(at, ctx.currentTime)
+    gain.gain.setValueAtTime(0, start)
+    gain.gain.linearRampToValueAtTime(LEVEL, start + fade)
+    // Rounding can leave a hair below zero, which is refused.
+    src.start(start, Math.max(0, off - origin + (start - at)))
+    return { src, gain, at, off, loop }
+  }
+
+  private cut(audio: AudioBuffer, from: number, loop: Span): [AudioBuffer, origin: number] {
+    const rate = audio.sampleRate
+    const first = Math.floor(from * rate)
+    const start = Math.round(loop[0] * rate)
+    const end = Math.round(loop[1] * rate)
+    const channels = Array.from({ length: audio.numberOfChannels }, (_, i) =>
+      cutLoop(audio.getChannelData(i), first, [start, end], rate),
+    )
+    const buffer = new AudioBuffer({
+      length: end - first + 2,
+      numberOfChannels: channels.length,
+      sampleRate: rate,
+    })
+    channels.forEach((samples, i) => buffer.copyToChannel(samples, i))
+    return [buffer, first / rate]
+  }
+
+  private end(v: Voice | undefined, at: number, fade = CLICK) {
+    if (!v) return
+    const g = v.gain.gain
+    const from = Math.max(at, this.now)
+    g.cancelScheduledValues(from)
+    g.setValueAtTime(LEVEL, from)
+    g.linearRampToValueAtTime(0, from + fade)
+    v.src.stop(from + fade + 0.02)
+  }
+
+  /** Silences what has been scheduled but not heard yet. */
+  private dropUnheard() {
+    if (this.out) {
+      if (this.a && this.a.at > this.now) {
+        this.a.src.stop()
+        this.a = this.out
+      }
+      this.out = undefined
+    }
+    if (this.b && this.b.at > this.now) {
+      this.b.src.stop()
+      this.b = undefined
+    }
+  }
+
+  private where(v: Voice, at: number) {
+    const p = v.off + Math.max(0, at - v.at)
+    if (!v.loop) return p
+    const [from, to] = v.loop
+    return p >= to ? from + ((p - to) % (to - from)) : p
+  }
+
+  /** What is playing on the way to the first rest loop, if it is not there yet. */
+  before(sec: number) {
+    if (this.mode !== "rest" || sec >= this.span(this.drop.rest)[0]) return undefined
+    return sec < barAt(this.track, this.track.intro?.[1] ?? 0) ? "Intro" : "Verse"
+  }
+
+  /** Position in the track, in seconds, as heard now. */
+  pos(at = this.now) {
+    if (this.b && at >= this.b.at) return this.where(this.b, at)
+    if (this.out && this.a && at < this.a.at) return this.where(this.out, at)
+    if (this.a) return this.where(this.a, at)
+    return this.span(this.drop.rest)[0]
+  }
+
+  /** Plays the rest loop, or from somewhere before it and on into it. */
+  private rest(at: number, fade: number, from?: number) {
+    clearTimeout(this.timer)
+    this.end(this.a, at, fade)
+    this.end(this.b, at, fade)
+    this.out = this.b = undefined
+    const loop = this.span(this.drop.rest)
+    this.a = this.voice(at, from ?? loop[0], loop, fade)
+    this.mode = "rest"
+    this.changed()
+  }
+
+  play(track: Track, audio: AudioBuffer) {
+    this.unlock()
+    const fresh = !this.a
+    const at = this.now + 0.06
+    this.dropUnheard()
+    const start = entry(track, track.intro, track.drops[0].rest)
+    this.end(this.a, at, start.fade)
+    this.end(this.b, at, start.fade)
+    this.a = this.b = undefined
+    this.track = track
+    this.chosen = 0
+    this.audio = audio
+    this.rest(at, fresh ? SHORT : start.fade, start.at)
+  }
+
+  plan(target: number) {
+    return planLeadIn(this.track, this.drop, this.pos(), target, this.mode !== "free")
+  }
+
+  lead(target: number) {
+    if (!this.a || (this.mode !== "rest" && this.mode !== "free")) return
+    const plan = this.plan(target)
+    this.dropFrom = this.now
+    this.joinAt = this.now + plan.join
+    this.dropAt = this.now + plan.drop
+    if (this.mode === "free") this.a.src.loop = false
+    if (plan.back !== undefined) {
+      const at = this.now + plan.back
+      const loop = this.span(this.drop.rest)
+      this.end(this.a, at)
+      this.out = this.a
+      this.a = this.voice(at, loop[0], loop)
+    }
+    this.end(this.a, this.joinAt)
+    const from = barAt(this.track, this.drop.build[0] + plan.skip)
+    this.b = this.voice(this.joinAt, from, this.span(this.drop.section))
+    this.mode = "lead"
+    this.listen()
+    clearTimeout(this.timer)
+    // The screen calls `arrive` on the exact frame. This is for when it is off.
+    this.timer = window.setTimeout(
+      () => this.arrive(),
+      (this.dropAt - this.now + this.delay) * 1000,
+    )
+    this.changed()
+  }
+
+  /** Measures the drop section on the way to it, once the screen has settled into the countdown. */
+  private listen() {
+    const { audio } = this
+    const [from, to] = this.span(this.drop.section)
+    this.spectrum = undefined
+    clearTimeout(this.measuring)
+    this.measuring = window.setTimeout(() => {
+      if (!audio) return
+      const channels = Array.from({ length: audio.numberOfChannels }, (_, i) =>
+        audio.getChannelData(i),
+      )
+      this.spectrum = measure(channels, audio.sampleRate, from, to)
+    }, 1500)
+  }
+
+  /** The drop has been heard. */
+  arrive() {
+    if (this.mode !== "lead") return
+    clearTimeout(this.timer)
+    this.mode = "drop"
+    this.changed()
+  }
+
+  private nextBar() {
+    return this.now + untilBar(this.track, this.pos())
+  }
+
+  cancel() {
+    if (this.mode !== "lead") return
+    if (!this.a || this.now >= this.joinAt - SHORT) {
+      this.rest(this.nextBar(), SHORT)
+      return
+    }
+    // The build-up has not started, so carry on from here as if nothing happened.
+    const off = this.pos()
+    const at = this.now + 0.02
+    const loop = this.span(this.drop.rest)
+    const resting = off < loop[1]
+    clearTimeout(this.timer)
+    this.dropUnheard()
+    this.end(this.a, at)
+    this.a = this.voice(at, off + 0.02, resting ? loop : undefined)
+    this.mode = resting ? "rest" : "free"
+    this.changed()
+  }
+
+  /** Rests for the drop after this one. After the last, it starts again from the first. */
+  startRest() {
+    if (this.mode !== "drop") return
+    // Before the drop changes, because the next bar line is counted in the one playing.
+    const at = this.nextBar()
+    this.chosen = (this.chosen + 1) % this.track.drops.length
+    this.rest(at, SHORT)
+  }
+
+  /** Aims for one of the track's drops, and rests in its rest loop. */
+  choose(drop: number) {
+    if (!(drop in this.track.drops) || this.mode === "lead" || this.mode === "drop") return
+    const [from, to] = this.drop.rest
+    this.chosen = drop
+    const same = this.drop.rest[0] === from && this.drop.rest[1] === to
+    if (this.mode === "paused" || (same && this.mode === "rest")) this.changed()
+    else this.back()
+  }
+
+  /** The drop meant by a place in the track: the one it rests for, or else the next to come. */
+  private meant(sec: number) {
+    const { drops } = this.track
+    const rests = (d: Drop) => sec >= this.span(d.rest)[0] && sec < this.span(d.rest)[1]
+    if (rests(this.drop)) return this.chosen
+    const resting = drops.findIndex(rests)
+    if (resting >= 0) return resting
+    const ahead = drops.findIndex((d) => this.span(d.section)[0] > sec)
+    return ahead >= 0 ? ahead : drops.length - 1
+  }
+
+  back() {
+    this.rest(this.nextBar(), SHORT)
+  }
+
+  seek(sec: number) {
+    if (this.mode !== "rest" && this.mode !== "free") return
+    const at = this.now + 0.02
+    this.chosen = this.meant(sec)
+    const loop = this.span(this.drop.rest)
+    const resting = sec >= loop[0] && sec < loop[1]
+    this.end(this.a, at)
+    this.a = this.voice(at, sec, resting ? loop : [0, this.track.duration])
+    this.mode = resting ? "rest" : "free"
+    this.changed()
+  }
+
+  pause() {
+    this.interrupted = false
+    clearTimeout(this.timer)
+    this.dropUnheard()
+    this.end(this.a, this.now, 0.08)
+    this.end(this.b, this.now, 0.08)
+    this.a = this.b = undefined
+    this.mode = "paused"
+    this.changed()
+  }
+
+  resume() {
+    this.interrupted = false
+    this.rest(this.now + 0.06, SHORT)
+  }
+}

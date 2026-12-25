@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main, next]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  player:
+    name: Player
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: player
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      - run: bun run verify
+      - run: bun run build
+
+  mac:
+    name: Mac app
+    # Songs are decoded with macOS's own afconvert, and the app only runs there.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: prep
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: prep
+      - run: cargo fmt --check
+      # With the driver, so that the test of the whole app is checked too. It is not run here.
+      - run: cargo clippy --locked --all-targets --features driver -- -D warnings
+      - run: cargo test --locked --features driver --bins
