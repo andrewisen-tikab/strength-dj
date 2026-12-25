@@ -57,6 +57,15 @@ export function beats(track: Gridded, position: number) {
   })
 }
 
+/** Bars from one flare to the next in the drop section. */
+const FLARE_BARS = 2
+/** Which flare of the drop section a moment belongs to, counted from 0 at the drop, and its bar. */
+export function flareAt(track: Gridded, [from, to]: Bars, position: number) {
+  const reached = Math.floor((barOf(track, position) - from) / FLARE_BARS + HAIR)
+  const nth = Math.max(0, Math.min(reached, Math.ceil((to - from) / FLARE_BARS) - 1))
+  return { nth, bar: from + nth * FLARE_BARS }
+}
+
 /** The slowest and fastest tempo, such as "128 BPM" or "93–128 BPM". */
 export function tempoText({ grid }: Gridded) {
   const all = grid.map((t) => Math.round(t.bpm))

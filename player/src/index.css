@@ -377,11 +377,74 @@ button[data-size="action"]:active:not(:disabled) {
     transform: scale(var(--from)) rotate(var(--tilt));
   }
 }
+.letter {
+  display: inline-block;
+  translate: 0 calc(-9% * var(--hit, 0));
+}
+/*
+ * The flares, one on every second bar. --beat-time is how long a beat lasts, so that they keep to
+ * the music, and --missed how much of a flare has been heard by its first frame.
+ */
+/* Every letter turns around on its own beat. */
+.spin {
+  animation: spin-letter var(--beat-time) calc(var(--nth) * var(--beat-time) - var(--missed))
+    var(--ease-out) backwards;
+}
+@keyframes spin-letter {
+  from {
+    transform: perspective(3em) rotateY(calc(var(--way) * -360deg));
+  }
+  to {
+    transform: perspective(3em) rotateY(0deg);
+  }
+}
+/* Orange on black opens on the bar line, and is shut again by the next one. */
+.inverse {
+  clip-path: circle(0 at 50% var(--at));
+}
+.open {
+  animation: open calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes open {
+  from {
+    clip-path: circle(0 at 50% var(--at));
+    animation-timing-function: var(--ease-out);
+  }
+  25%,
+  75% {
+    clip-path: circle(150cqmax at 50% var(--at));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  to {
+    clip-path: circle(0 at 50% var(--at));
+  }
+}
+/* More of the word stack up above and below, and fold back in. */
+.echo {
+  opacity: 0;
+  animation: echo calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes echo {
+  from {
+    transform: none;
+    opacity: 0.45;
+    animation-timing-function: var(--ease-spring);
+  }
+  25%,
+  75% {
+    transform: translateY(calc(var(--way) * var(--step) * 82%));
+    opacity: calc(0.6 - 0.22 * var(--far));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  to {
+    transform: none;
+    opacity: 0;
+  }
+}
 /* The word goes up like the bar: every letter from below, stretched, and a little too high. */
 .hoist {
-  display: inline-block;
   transform-origin: bottom;
-  animation: hoist 0.6s var(--late) var(--ease-spring) backwards;
+  animation: hoist 0.6s calc(var(--nth) * 45ms - var(--missed, 0s)) var(--ease-spring) backwards;
 }
 @keyframes hoist {
   from {

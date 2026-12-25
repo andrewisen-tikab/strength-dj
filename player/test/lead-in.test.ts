@@ -10,6 +10,7 @@ import {
   type Bars,
   beats,
   entry,
+  flareAt,
   type Gridded,
   planLeadIn,
   tempoText,
@@ -162,4 +163,18 @@ test("beats ring in turn through the bar, from the first beat of the track", () 
       expect(Math.max(...hits)).toBeGreaterThan(0.95)
       expect(Math.max(...beats(varied, barAt(varied, bar + beat / 4 + 0.225)))).toBeLessThan(0.25)
     }
+})
+
+test("a flare comes on every second bar of the drop section, through tempo changes", () => {
+  for (const [bar, nth] of [
+    [8, 0],
+    [9.9, 0],
+    [10, 1],
+    [16, 4],
+    [23.9, 7],
+  ] as const)
+    expect(flareAt(varied, [8, 24], barAt(varied, bar))).toEqual({ nth, bar: 8 + nth * 2 })
+  // Rounding at either end of the section starts no flare of its own.
+  expect(flareAt(varied, [8, 24], barAt(varied, 8) - 1e-9).nth).toBe(0)
+  expect(flareAt(varied, [8, 24], barAt(varied, 24)).nth).toBe(7)
 })

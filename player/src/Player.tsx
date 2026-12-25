@@ -39,7 +39,7 @@ import {
   Undo2,
   X,
 } from "./icons"
-import { barAt, beats, lasts, tempoText } from "./lead-in"
+import { barAt, beats, flareAt, lasts, tempoText } from "./lead-in"
 import mark from "./logo/mark.png"
 import { arrive, calm, face, iris, reorder, turn, watchExits } from "./motion"
 import { allAudio, audioQuery, downloaded } from "./queries"
@@ -134,6 +134,35 @@ const Nothing = (p: { query: string; children: JSX.Element }) => (
   </div>
 )
 
+/** What happens on every second bar of a set, in turn. The first is also how the drop lands. */
+const FLARES = ["hoist", "spin", "invert", "echo"] as const
+/** The word of a set. Its four letters hop in turn, one on each beat of the bar. */
+const Lift = (p: { flare: (typeof FLARES)[number]; way: number }) => (
+  <div class="absolute inset-x-0 top-[24%] bottom-[34%] grid place-items-center" aria-hidden="true">
+    <span class="numeral lift pulse relative block" style={{ "--way": p.way }}>
+      <Show when={p.flare === "echo"}>
+        <For each={[-2, -1, 1, 2]}>
+          {(step) => (
+            <span class="echo absolute inset-0" style={{ "--step": step, "--far": Math.abs(step) }}>
+              Lift
+            </span>
+          )}
+        </For>
+      </Show>
+      <For each={["L", "i", "f", "t"]}>
+        {(letter, i) => (
+          <span
+            class={cn("letter", p.flare === "hoist" && "hoist", p.flare === "spin" && "spin")}
+            style={{ "--nth": i(), "--hit": `var(--beat-${i() + 1})` }}
+          >
+            {letter}
+          </span>
+        )}
+      </For>
+    </span>
+  </div>
+)
+
 /** Four bars, one for each beat of the bar, that jump as it is heard. */
 const Levels = (p: { class: string; bar: string }) => (
   <span class={cn("flex items-end", p.class)} aria-hidden="true">
@@ -197,6 +226,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const [loading, setLoading] = createSignal<Track | undefined>(undefined)
   const [failed, setFailed] = createSignal<Track | undefined>(undefined)
   const [count, setCount] = createSignal(0)
+  /** How many flares the drop section has had since it last began. */
+  const [flare, setFlare] = createSignal(0)
   const [time, setTime] = createSignal("0:30")
   const [est, setEst] = createSignal(30)
   /** What plays on the way to the rest loop, in a track that has just started. */
@@ -220,6 +251,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   let promised = Infinity
   /** How much of the pending track the screen shows as loaded, 0 to 1. */
   let filled = 0
+  /** The drop has been on the screen for a frame. */
+  let landed = false
   let move: ((s: number) => void) | undefined
   const live = () => mode() === "lead" || mode() === "drop"
   const waiting = () => (live() ? undefined : pending())
@@ -306,6 +339,18 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       root.style.setProperty("--ring", Math.min(1, Math.max(0, ring)).toFixed(3))
       if (engine.mode === "lead") root.style.setProperty("--wash", front.toFixed(4))
       if (engine.mode === "drop") root.style.setProperty("--wash", "1")
+      if (engine.mode !== "drop") setFlare(0)
+      else if (!calm()) {
+        const { nth, bar: first } = flareAt(t, section, at)
+        if (nth !== untrack(flare) || !landed) {
+          // As long as the beats are here, and as far in as the music already is.
+          const start = barAt(t, first)
+          root.style.setProperty("--beat-time", `${(lasts(t, [first, first + 1]) / 4).toFixed(4)}s`)
+          root.style.setProperty("--missed", `${Math.max(0, at - start).toFixed(3)}s`)
+          setFlare(nth)
+        }
+      }
+      landed = engine.mode === "drop"
       const hits = sounding && !calm() ? beats(t, at) : [0, 0, 0, 0]
       root.style.setProperty("--beat", (Math.max(...hits) ** 3).toFixed(2))
       hits.forEach((hit, i) => root.style.setProperty(`--beat-${i + 1}`, hit.toFixed(2)))
@@ -1006,6 +1051,9 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       </div>
     </>
   )
+  const kind = () => FLARES[flare() % FLARES.length] ?? "hoist"
+  /** Every other round of flares goes the other way. */
+  const way = () => (Math.floor(flare() / FLARES.length) % 2 ? -1 : 1)
   const Clock = () => (
     <div class={cn("clock absolute inset-0", mode() === "drop" ? "text-black" : "text-white")}>
       <Show
@@ -1017,31 +1065,49 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       <div class="front absolute inset-0 text-black" aria-hidden="true">
         <Face ink="#000" soft="rgba(0,0,0,.5)" enter />
       </div>
-      {/* A ring runs out from every one of them, and a few from the drop. */}
+      <Show when={mode() === "drop"}>
+        <Lift flare={kind()} way={way()} />
+        {/* The same in orange on black, which opens up over it for a bar. */}
+        <div
+          class={cn(
+            "inverse absolute inset-0 bg-[#121212] text-played",
+            kind() === "invert" && "open",
+          )}
+          style={{ "--at": way() > 0 ? "45%" : "100%" }}
+          aria-hidden="true"
+        >
+          <Face ink="rgba(255,85,0,.4)" soft="rgba(255,85,0,.2)" />
+          <div class="front absolute inset-0">
+            <Face ink="#f50" soft="rgba(255,85,0,.5)" />
+          </div>
+          <Lift flare={kind()} way={way()} />
+        </div>
+      </Show>
+      {/* A ring runs out from each of the last seconds, and a few from the drop. */}
       <For
-        each={mode() === "drop" ? [0, 1, 2] : mode() === "lead" && count() <= 3 ? [count()] : []}
+        each={
+          mode() === "drop"
+            ? kind() === "hoist"
+              ? [0, 1, 2]
+              : []
+            : mode() === "lead" && count() <= 3
+              ? [count()]
+              : []
+        }
       >
         {(ring) => (
           <span
             class="shock absolute top-[45%] left-1/2 -mt-[50cqmax] -ml-[50cqmax] size-[100cqmax] rounded-full border-current"
-            style={{ "--late": mode() === "drop" ? `${ring * 110}ms` : "0s" }}
+            style={{
+              "--late":
+                mode() === "drop"
+                  ? `calc(${ring / 4} * var(--beat-time, .5s) - var(--missed, 0s))`
+                  : "0s",
+            }}
             aria-hidden="true"
           />
         )}
       </For>
-      <Show when={mode() === "drop"}>
-        <div class="absolute inset-x-0 top-[24%] bottom-[34%] grid place-items-center">
-          <span class="numeral lift pulse block" aria-hidden="true">
-            <For each={["L", "i", "f", "t"]}>
-              {(letter, i) => (
-                <span class="hoist" style={{ "--late": `${i() * 45}ms` }}>
-                  {letter}
-                </span>
-              )}
-            </For>
-          </span>
-        </div>
-      </Show>
       <span class="sr-only" role="timer">
         {mode() === "lead" ? `${count()} seconds to the drop` : "Set"}
       </span>
@@ -1054,7 +1120,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         "relative min-h-0 flex-1 overflow-hidden rounded-[20px] bg-card",
         short() && "rounded-l-none",
         mode() === "lead" && "brace",
-        mode() === "drop" && "kick",
+        mode() === "drop" && kind() === "hoist" && "kick",
       )}
     >
       <For each={[shown()]}>
