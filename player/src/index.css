@@ -267,6 +267,11 @@ button[data-size="action"]:active:not(:disabled) {
   animation-play-state: paused;
 }
 
+/* The frame loop writes how much of a track has loaded, 0 to 1. */
+.loaded {
+  clip-path: inset(0 calc(100% - 100% * var(--load, 0)) 0 0);
+}
+
 /* Black boxes that hug each line of a title. */
 .label {
   display: inline;
@@ -364,9 +369,40 @@ button[data-size="action"]:active:not(:disabled) {
 .tick {
   animation: land 0.35s var(--ease-spring);
 }
-.land {
-  --from: 1.3;
-  animation: land 0.5s var(--ease-spring);
+.slam {
+  animation: slam 0.42s var(--ease-spring);
+}
+@keyframes slam {
+  from {
+    transform: scale(var(--from)) rotate(var(--tilt));
+  }
+}
+/* The word goes up like the bar: every letter from below, stretched, and a little too high. */
+.hoist {
+  display: inline-block;
+  transform-origin: bottom;
+  animation: hoist 0.6s var(--late) var(--ease-spring) backwards;
+}
+@keyframes hoist {
+  from {
+    transform: translateY(70%) scaleY(0.35);
+  }
+}
+.shock {
+  opacity: 0;
+  animation: shock 0.75s var(--late) cubic-bezier(0.1, 0.7, 0.3, 1);
+}
+@keyframes shock {
+  from {
+    transform: scale(0.12);
+    border-width: 60px;
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1);
+    border-width: 2px;
+    opacity: 0;
+  }
 }
 @keyframes land {
   from {

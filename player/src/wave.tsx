@@ -244,6 +244,44 @@ export function Waveform(props: {
   )
 }
 
+/** Bars on a centre line, at the full width of a canvas. `levels` is asked for as many as fit. */
+function stand(
+  canvas: HTMLCanvasElement,
+  ink: string,
+  soft: string,
+  levels: (count: number) => number[],
+) {
+  const w = canvas.clientWidth,
+    h = canvas.clientHeight,
+    g = canvas.getContext("2d")
+  if (!w || !h || !g) return
+  const dpr = Math.min(2, devicePixelRatio || 1),
+    step = w > 600 ? 7 : 5,
+    up = Math.round(h * 0.64)
+  canvas.width = w * dpr
+  canvas.height = h * dpr
+  g.scale(dpr, dpr)
+  for (const [i, v] of levels(Math.floor(w / step)).entries()) {
+    g.fillStyle = ink
+    g.fillRect(i * step, up - 1 - Math.max(3, v * up), step - 2, Math.max(3, v * up))
+    g.fillStyle = soft
+    g.fillRect(i * step, up, step - 2, Math.max(2, v * (h - up)))
+  }
+}
+
+/** A whole track at a glance, to fill with orange as it loads. */
+export function Outline(props: { track: Track; ink: string; soft: string }) {
+  let canvas!: HTMLCanvasElement
+  onSettled(() => {
+    const draw = () =>
+      untrack(() => stand(canvas, props.ink, props.soft, (n) => heights(props.track, n * STEP)))
+    const o = new ResizeObserver(draw)
+    o.observe(canvas)
+    return () => o.disconnect()
+  })
+  return <canvas ref={canvas} aria-hidden="true" class="absolute inset-0 size-full" />
+}
+
 /** The bars about to be heard, from one moment to another, at the full width of the card. */
 export function Ahead(props: {
   engine: Engine
@@ -255,34 +293,19 @@ export function Ahead(props: {
   enter: boolean
 }) {
   let canvas!: HTMLCanvasElement
-  const draw = () => {
-    const w = canvas.clientWidth,
-      h = canvas.clientHeight
-    if (!w || !h) return
-    const dpr = Math.min(2, devicePixelRatio || 1),
-      g = canvas.getContext("2d"),
-      step = w > 600 ? 7 : 5,
-      n = Math.floor(w / step),
-      up = Math.round(h * 0.64)
-    if (!g) return
-    canvas.width = w * dpr
-    canvas.height = h * dpr
-    g.scale(dpr, dpr)
-    for (let i = 0; i < n; i++) {
-      const a = props.from + ((props.to - props.from) * i) / n,
-        b = (props.to - props.from) / n
-      const v =
-        Math.max(
-          ...[0.1, 0.35, 0.6, 0.85].map((k) =>
-            level(props.engine.track, props.engine.pos(a + b * k)),
-          ),
-        ) ** 1.6
-      g.fillStyle = props.ink
-      g.fillRect(i * step, up - 1 - Math.max(3, v * up), step - 2, Math.max(3, v * up))
-      g.fillStyle = props.soft
-      g.fillRect(i * step, up, step - 2, Math.max(2, v * (h - up)))
-    }
-  }
+  const draw = () =>
+    stand(canvas, props.ink, props.soft, (n) => {
+      const each = (props.to - props.from) / n
+      return Array.from(
+        { length: n },
+        (_, i) =>
+          Math.max(
+            ...[0.1, 0.35, 0.6, 0.85].map((k) =>
+              level(props.engine.track, props.engine.pos(props.from + each * (i + k))),
+            ),
+          ) ** 1.6,
+      )
+    })
   createEffect(
     () => [props.from, props.to, props.ink] as const,
     () => untrack(draw),

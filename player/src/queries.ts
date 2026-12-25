@@ -26,13 +26,36 @@ export const libraryQuery = () =>
 const AUDIO_KEY = ["audio"] as const
 export const allAudio = { queryKey: AUDIO_KEY }
 
+/** How much of each track has been downloaded, 0 to 1, by its id. The frame loop reads it. */
+export const downloaded = new Map<Track["id"], number>()
+/** Decoding has no progress to show, so the last bit is kept for it. */
+const DECODING = 0.06
+
+async function download(track: Track, response: Response) {
+  if (!response.body) return response.arrayBuffer()
+  const size = Number(response.headers.get("content-length"))
+  const parts: Uint8Array<ArrayBuffer>[] = []
+  let got = 0
+  for (const reader = response.body.getReader(); ;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    parts.push(value)
+    got += value.length
+    // Without a size, it slows down as it nears the end instead of claiming to be there.
+    const share = size > 0 ? Math.min(1, got / size) : 1 - Math.exp(-got / 4e6)
+    downloaded.set(track.id, share * (1 - DECODING))
+  }
+  return new Blob(parts).arrayBuffer()
+}
+
 /** The whole track, decoded, so that losing signal cannot interrupt it. */
 export const audioQuery = (track: Track) =>
   queryOptions({
     queryKey: [...AUDIO_KEY, track.id],
     queryFn: async ({ signal }): Promise<AudioBuffer> => {
+      downloaded.set(track.id, 0)
       if (track.audio.kind === "file") {
-        const bytes = await (await get(track.audio.src, signal)).arrayBuffer()
+        const bytes = await download(track, await get(track.audio.src, signal))
         signal.throwIfAborted()
         // Decodes without a tap, which a live AudioContext would need.
         return new OfflineAudioContext(2, 1, 44100).decodeAudioData(bytes)

@@ -28,6 +28,8 @@ const EXITS = {
   ],
   /** Bars sink into their centre line. */
   sink: () => [{ transform: "scaleY(0)", transformOrigin: "50% 70%" }, 200],
+  /** Hit from above by the next number. */
+  knock: () => [{ transform: "translateY(38%) scale(.55)" }, 200],
   /** Falls out of the picture together with the orange. */
   fall: () => [{ transform: "translateY(45%)" }, 320],
 } satisfies Record<string, () => [Keyframe, number]>

@@ -42,11 +42,11 @@ import {
 import { barAt, beats, lasts, tempoText } from "./lead-in"
 import mark from "./logo/mark.png"
 import { arrive, calm, face, iris, reorder, turn, watchExits } from "./motion"
-import { allAudio, audioQuery } from "./queries"
+import { allAudio, audioQuery, downloaded } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
 import { load, save } from "./storage"
 import { outdated } from "./update"
-import { Ahead, Waveform } from "./wave"
+import { Ahead, Outline, Waveform } from "./wave"
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`
 const ORDER: Record<SortOrder, string> = {
@@ -191,6 +191,9 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const [playlist, setPlaylist] = createSignal<Playlist | undefined>(undefined)
   /** What is searched for in the open playlist. */
   const [within, setWithin] = createSignal("")
+  /** A track that is about to play. It has the screen already, while the current one plays on. */
+  const [pending, setPending] = createSignal<Track | undefined>(undefined)
+  const [percent, setPercent] = createSignal(0)
   const [loading, setLoading] = createSignal<Track | undefined>(undefined)
   const [failed, setFailed] = createSignal<Track | undefined>(undefined)
   const [count, setCount] = createSignal(0)
@@ -215,7 +218,23 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   let left = 0
   /** The time to the drop, rounded like the button says it. The countdown never opens on more. */
   let promised = Infinity
+  /** How much of the pending track the screen shows as loaded, 0 to 1. */
+  let filled = 0
   let move: ((s: number) => void) | undefined
+  const live = () => mode() === "lead" || mode() === "drop"
+  const waiting = () => (live() ? undefined : pending())
+  /** The track that has the screen. */
+  const shown = createMemo(() => waiting() ?? track())
+  /** Says which side a track comes from, just before it takes the screen. */
+  const aim = (t: Track) => {
+    const from = untrack(shown)
+    if (t === from) return
+    // The player that grows out over the library is enough movement by itself.
+    const beside = wideQuery.matches || untrack(open)
+    const by = beside ? Math.sign(tracks.indexOf(t) - tracks.indexOf(from)) : 0
+    face(by)
+    setSide(by)
+  }
   const engine = new Engine(tracks[0], () => {
     if (engine.mode === "lead") {
       setSpan([engine.dropFrom, engine.dropAt])
@@ -223,14 +242,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     }
     if (engine.mode === "drop")
       setSpan([engine.dropAt, engine.dropAt + lasts(engine.track, engine.drop.section)])
-    if (engine.track !== untrack(track)) {
-      // The player that slides up over the library is enough movement by itself.
-      const beside = wideQuery.matches || untrack(open)
-      const place = (t: Track) => tracks.indexOf(t)
-      const from = beside ? Math.sign(place(engine.track) - place(untrack(track))) : 0
-      face(from)
-      setSide(from)
-    }
+    aim(engine.track)
     setMode(engine.mode)
     setTrack(engine.track)
     setChosen(engine.chosen)
@@ -239,7 +251,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   if (import.meta.env.DEV) Object.assign(window, { engine })
 
   /** Whether the page can be opened anew: never while something plays or downloads. */
-  const free = () => !document.hidden && !playing() && !loading()
+  const free = () => !document.hidden && !playing() && !loading() && !pending()
   const renew = async () => {
     if (free() && (await outdated({ version: 2, tracks, playlists })) && free()) location.reload()
   }
@@ -275,8 +287,15 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           : engine.mode === "drop"
             ? (Math.max(0, now - engine.dropAt) / lasts(t, section)) % 1
             : 0
-      const ring =
-        engine.mode === "lead" || engine.mode === "drop"
+      const coming = waiting()
+      if (coming) {
+        filled += ((downloaded.get(coming.id) ?? 0) - filled) * 0.14
+        root.style.setProperty("--load", filled.toFixed(4))
+        setPercent(Math.round(filled * 100))
+      }
+      const ring = coming
+        ? filled
+        : engine.mode === "lead" || engine.mode === "drop"
           ? front
           : engine.mode === "rest"
             ? (at - barAt(t, rest[0])) / lasts(t, rest)
@@ -310,10 +329,9 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     setTargetValue(x)
     saveTarget(x)
   }
-  const live = () => mode() === "lead" || mode() === "drop"
   const idle = () => !playing() && mode() !== "paused"
-  /** The first track is on its way. */
-  const opening = () => idle() && loading() !== undefined
+  /** The track on the screen is on its way. */
+  const opening = () => waiting() !== undefined && failed() !== waiting()
   let wanted: Track | undefined
   /** Downloads a track, dropping any download that a newer pick has replaced. */
   const fetchAudio = async (t: Track) => {
@@ -322,13 +340,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     setLoading(t)
     await client.cancelQueries(allAudio)
     try {
-      // With its cover, so that it doesn't slide in empty. A missing one is no reason to stop.
-      const picture = new Image()
-      picture.src = t.cover
-      const [audio] = await Promise.all([
-        client.query(audioQuery(t)),
-        picture.decode().catch(() => undefined),
-      ])
+      const audio = await client.query(audioQuery(t))
       return wanted === t ? audio : undefined
     } catch {
       if (wanted === t) setFailed(t)
@@ -337,17 +349,44 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       if (wanted === t) setLoading(undefined)
     }
   }
+  /** Lets go of the track that was about to play. */
+  const forget = () => {
+    if (!pending()) return
+    wanted = undefined
+    void client.cancelQueries(allAudio)
+    aim(track())
+    setPending(undefined)
+    setLoading(undefined)
+    setFailed(undefined)
+  }
+  const close = () => {
+    setCaught(true)
+    setOpen(false)
+  }
   const start = async (t: Track, show: boolean) => {
     engine.unlock()
+    // The engine knows at once that a set is over. The signals say so a moment later.
+    const lifting = () => engine.mode === "lead" || engine.mode === "drop"
+    const ready = client.getQueryData(audioQuery(t).queryKey) !== undefined
+    if (!ready && !lifting()) {
+      filled = 0
+      aim(t)
+      setPending(t)
+    }
+    if (show) setOpen(true)
+    const began = performance.now()
     const audio = await fetchAudio(t)
     if (!audio) return
-    // A set may have started during the download. Never interrupt it.
-    if (live()) {
-      setNext({ track: t, audio })
-      return
+    if (!ready) {
+      // Time for the bars to fill, and for the eye to have seen them.
+      downloaded.set(t.id, 1)
+      await new Promise((done) => setTimeout(done, Math.max(300, began + 600 - performance.now())))
+      if (wanted !== t) return
     }
-    engine.play(t, audio)
-    if (show) setOpen(true)
+    // A set may have started during the download. Never interrupt it.
+    if (lifting()) setNext({ track: t, audio })
+    else engine.play(t, audio)
+    setPending(undefined)
   }
   const queue = async (t: Track) => {
     setNext({ track: t })
@@ -372,7 +411,12 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       else void queue(t)
       return
     }
+    if (t === pending() && opening()) {
+      setOpen(true)
+      return
+    }
     if (t === track() && playing()) {
+      forget()
       setOpen(true)
       return
     }
@@ -384,6 +428,22 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     else engine.pause()
   }
   const action = createMemo(() => {
+    const coming = waiting()
+    if (coming)
+      return failed() === coming
+        ? {
+            label: "Try again",
+            variant: "default" as const,
+            run: () => void start(coming, false),
+          }
+        : {
+            label: "Cancel",
+            variant: "secondary" as const,
+            run: () => {
+              forget()
+              if (!wide()) close()
+            },
+          }
     if (idle())
       return { label: "Play", variant: "default" as const, run: () => void start(track(), false) }
     switch (mode()) {
@@ -407,15 +467,19 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     }
   })
   const state = () =>
-    idle()
-      ? "Ready"
-      : {
-          rest: before() ?? "Rest loop",
-          free: "Playing from here",
-          lead: "Lead-in",
-          drop: "Set",
-          paused: "Paused",
-        }[mode()]
+    waiting()
+      ? opening()
+        ? "Loading"
+        : "Couldn’t load"
+      : idle()
+        ? "Ready"
+        : {
+            rest: before() ?? "Rest loop",
+            free: "Playing from here",
+            lead: "Lead-in",
+            drop: "Set",
+            paused: "Paused",
+          }[mode()]
   const status = createMemo(() => {
     const n = next(),
       drops = track().drops.length
@@ -915,7 +979,15 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         <Show when={mode() === "lead"} fallback={null}>
           <For each={[count()]}>
             {(n) => (
-              <span class="numeral tick" style={{ "--from": n <= 3 ? 1.18 : 1.04 }}>
+              <span
+                // The last ones come down harder and harder, each knocking the one before away.
+                class={cn("numeral", n <= 3 ? "slam" : "tick")}
+                data-out={n <= 4 ? "knock" : undefined}
+                style={{
+                  "--from": n <= 3 ? 2.5 - n * 0.35 : 1.04,
+                  "--tilt": `${n % 2 ? -7 : 7}deg`,
+                }}
+              >
                 {n}
               </span>
             )}
@@ -945,10 +1017,28 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       <div class="front absolute inset-0 text-black" aria-hidden="true">
         <Face ink="#000" soft="rgba(0,0,0,.5)" enter />
       </div>
+      {/* A ring runs out from every one of them, and a few from the drop. */}
+      <For
+        each={mode() === "drop" ? [0, 1, 2] : mode() === "lead" && count() <= 3 ? [count()] : []}
+      >
+        {(ring) => (
+          <span
+            class="shock absolute top-[45%] left-1/2 -mt-[50cqmax] -ml-[50cqmax] size-[100cqmax] rounded-full border-current"
+            style={{ "--late": mode() === "drop" ? `${ring * 110}ms` : "0s" }}
+            aria-hidden="true"
+          />
+        )}
+      </For>
       <Show when={mode() === "drop"}>
         <div class="absolute inset-x-0 top-[24%] bottom-[34%] grid place-items-center">
-          <span class="land">
-            <span class="numeral lift pulse block">Lift</span>
+          <span class="numeral lift pulse block" aria-hidden="true">
+            <For each={["L", "i", "f", "t"]}>
+              {(letter, i) => (
+                <span class="hoist" style={{ "--late": `${i() * 45}ms` }}>
+                  {letter}
+                </span>
+              )}
+            </For>
           </span>
         </div>
       </Show>
@@ -967,7 +1057,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         mode() === "drop" && "kick",
       )}
     >
-      <For each={[track()]}>
+      <For each={[shown()]}>
         {(t) => (
           <img
             src={t.cover}
@@ -977,7 +1067,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
               "absolute inset-0 size-full object-cover",
               untrack(side) ? "push-in" : "cover-in",
             )}
-            style={{ "--way": untrack(side) }}
+            // The small one is here already, and stands in until this one is.
+            style={{ "--way": untrack(side), background: `center / cover url("${t.thumb}")` }}
           />
         )}
       </For>
@@ -986,7 +1077,9 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       <div
         class={cn(
           "absolute inset-0 bg-[#121212] transition-opacity ease-out",
-          live() ? "dim opacity-90 duration-0" : "soft opacity-0 duration-400",
+          live()
+            ? "dim opacity-90 duration-0"
+            : cn("soft duration-400", waiting() ? "opacity-75" : "opacity-0"),
         )}
       />
       <div class="wash absolute inset-0 bg-played" data-off={live() ? undefined : ""} />
@@ -1003,7 +1096,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       </Show>
       <div class="absolute top-4 right-4 left-[max(1rem,env(safe-area-inset-left))] flex items-start justify-between gap-6 wide:top-6 wide:right-6 wide:left-6">
         <div class="relative min-w-0 pl-[.5em] text-[17px] wide:text-2xl">
-          <For each={[track()]}>
+          <For each={[shown()]}>
             {(t) => (
               <div class="title-in" data-out="title" style={{ "--way": untrack(side) }}>
                 <h1 class="line-clamp-3 font-bold">
@@ -1021,6 +1114,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                 <span class="label text-[#b8b8b8]">
                   <Levels class="mr-2 inline-flex h-3 gap-[2px] align-[-1px]" bar="w-[2.5px]" />
                   {text}
+                  {text === "Loading" ? ` ${percent()}%` : ""}
                 </span>
               </p>
             )}
@@ -1035,13 +1129,13 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
               style={{ "--lean": "0 5px" }}
               aria-label="Show library"
               onClick={() => {
-                setCaught(true)
-                setOpen(false)
+                if (!opening()) setPending(undefined)
+                close()
               }}
             >
               <ChevronDown class="size-6" />
             </Button>
-            <Show when={!live()}>
+            <Show when={!live() && !waiting()}>
               <Button
                 variant="onArt"
                 size="icon-touch"
@@ -1056,7 +1150,29 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           </div>
         </Show>
       </div>
-      <Show when={!live()}>
+      <For each={waiting() ? [waiting()] : []}>
+        {(t) => (
+          <div
+            data-out="sink"
+            class="absolute inset-x-0 top-[38%] h-[30%]"
+            role="progressbar"
+            aria-label={`Loading ${t?.title}`}
+            aria-valuenow={percent()}
+          >
+            <Show when={t}>
+              {(song) => (
+                <div class="rise absolute inset-0 origin-[50%_64%]">
+                  <Outline track={song()} ink="rgba(255,255,255,.4)" soft="rgba(255,255,255,.2)" />
+                  <div class="loaded absolute inset-0">
+                    <Outline track={song()} ink="#f50" soft="rgba(255,170,128,.8)" />
+                  </div>
+                </div>
+              )}
+            </Show>
+          </div>
+        )}
+      </For>
+      <Show when={!live() && !waiting()}>
         <div data-out="sink" class={cn("absolute inset-x-0", short() ? "bottom-3" : "bottom-7")}>
           <div class="relative h-[134px]">
             <For each={[track()]}>
@@ -1096,7 +1212,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           )}
         >
           {/* In this order, neither moves when the other comes or goes. */}
-          <For each={playing() && track().drops.length > 1 ? [track()] : []}>
+          <For each={playing() && !waiting() && track().drops.length > 1 ? [track()] : []}>
             {(t) => (
               <div
                 role="group"
@@ -1159,11 +1275,11 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       <div
         class={cn(
           "grid shrink-0 place-items-center transition-all duration-400 ease-spring",
-          playing()
+          playing() && !waiting()
             ? "size-16"
             : cn("scale-50 opacity-0", short() ? "-mb-3 h-0 w-16" : "-mr-3 h-16 w-0"),
         )}
-        inert={!playing()}
+        inert={!playing() || waiting() !== undefined}
       >
         <PlayCircle class="size-16" />
       </div>
@@ -1174,35 +1290,25 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           "relative overflow-hidden [--press:.97]",
           short() ? "w-full flex-none" : "flex-1 wide:w-[min(20rem,45%)] wide:flex-none",
         )}
-        disabled={opening()}
         onClick={() => action().run()}
       >
-        <Show
-          when={!opening()}
-          fallback={
-            <span class="pop" data-out="pop">
-              <Spinner class="size-6" />
+        <For each={[action().label]}>
+          {(label) => (
+            <span data-out="swap" class="swap flex items-center gap-[inherit]">
+              {label}
+              <Show when={!wide() && !short() && playing() && !live() && !waiting()}>
+                <span class="font-medium text-neutral-600 tabular-nums">drop in {est()} s</span>
+              </Show>
             </span>
-          }
-        >
-          <For each={[action().label]}>
-            {(label) => (
-              <span data-out="swap" class="swap flex items-center gap-[inherit]">
-                {label}
-                <Show when={!wide() && !short() && playing() && !live()}>
-                  <span class="font-medium text-neutral-600 tabular-nums">drop in {est()} s</span>
-                </Show>
-              </span>
-            )}
-          </For>
-        </Show>
+          )}
+        </For>
       </Button>
-      <Show when={short() && playing() && !live()}>
+      <Show when={short() && playing() && !live() && !waiting()}>
         <p class="swap text-[15px] text-sub tabular-nums" data-out="fade">
           Drop in <span class="font-bold text-white">{est()} s</span>
         </p>
       </Show>
-      <For each={wide() && playing() ? [live()] : []}>
+      <For each={wide() && playing() && !waiting() ? [live()] : []}>
         {(set) => (
           <p class="swap ml-2 text-[15px] text-sub tabular-nums" data-out="swap">
             {set ? (
@@ -1227,17 +1333,17 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     >
       <span
         class={cn("tinted absolute inset-0", live() ? "opacity-0" : "opacity-35")}
-        style={{ "--tint": track().color }}
+        style={{ "--tint": shown().color }}
       />
       <PlayCircle class="size-11" onOrange={live()} />
       <button
         type="button"
         class="relative min-w-0 flex-1 self-stretch rounded-lg text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
-        aria-label={`Open ${track().title}`}
+        aria-label={`Open ${shown().title}`}
         onClick={() => setOpen(true)}
       >
         {/* Taken by what they say and not by the words, or they would jump at every second. */}
-        <For each={[mode() === "lead" ? "count" : track().title]}>
+        <For each={[mode() === "lead" ? "count" : shown().title]}>
           {(says) => (
             <span
               data-out="swap"
@@ -1249,7 +1355,15 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         </For>
         <For
           each={[
-            live() ? (next() ? `Next: ${next()?.track.title}` : track().title) : track().artist,
+            live()
+              ? next()
+                ? `Next: ${next()?.track.title}`
+                : track().title
+              : waiting()
+                ? opening()
+                  ? "Loading"
+                  : "Couldn’t load"
+                : track().artist,
           ]}
         >
           {(says) => (
@@ -1265,7 +1379,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           )}
         </For>
       </button>
-      <Show when={!idle()}>
+      <Show when={!idle() || waiting()}>
         <Button
           variant={live() ? "onOrange" : "default"}
           size="touch"
