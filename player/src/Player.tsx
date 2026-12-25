@@ -47,6 +47,7 @@ import { arrive, calm, face, iris, reorder, turn, watchExits } from "./motion"
 import { allAudio, audioQuery, downloaded } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
 import { load, save } from "./storage"
+import { onSwipe, type Swipe } from "./swipe"
 import { outdated } from "./update"
 import { Ahead, Outline, Waveform } from "./wave"
 
@@ -136,6 +137,7 @@ const Nothing = (p: { query: string; children: JSX.Element }) => (
   </div>
 )
 
+const NOWHERE: Swipe = { move: () => {}, end: () => {} }
 /** How the drop lands. After it, any flare goes, either way around. */
 const LANDING: { kind: Flare; way: 1 | -1 } = { kind: "hoist", way: 1 }
 const deal = dealer(FLARES)
@@ -267,11 +269,14 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const [short, setShort] = createSignal(shortQuery.matches)
   /** Which side the current track came from: 1 is the right, -1 the left, 0 neither. */
   const [side, setSide] = createSignal(0)
+  /** The track that a swipe is pulling in, and the side it comes from. */
+  const [peek, setPeek] = createSignal<{ track: Track; by: 1 | -1 } | undefined>(undefined)
   let root!: HTMLDivElement
   let rows!: HTMLDivElement
   let scroller!: HTMLDivElement
   let results!: HTMLDivElement
   let bar!: HTMLDivElement
+  let main!: HTMLElement
   /** How far down the library was when a playlist was opened. */
   let left = 0
   /** The time to the drop, rounded like the button says it. The countdown never opens on more. */
@@ -291,7 +296,9 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     if (t === from) return
     // The player that grows out over the library is enough movement by itself.
     const beside = wideQuery.matches || untrack(open)
-    const by = beside ? Math.sign(tracks.indexOf(t) - tracks.indexOf(from)) : 0
+    const listed = beside ? Math.sign(tracks.indexOf(t) - tracks.indexOf(from)) : 0
+    const swiped = untrack(peek)
+    const by = swiped?.track === t ? swiped.by : listed
     face(by)
     setSide(by)
   }
@@ -450,6 +457,73 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const close = () => {
     setCaught(true)
     setOpen(false)
+  }
+  const shut = () => {
+    if (!opening()) setPending(undefined)
+    close()
+  }
+  /** Moves the player between the mini player, at 1, and the whole screen, at 0. */
+  const pull = (from: 0 | 1): Swipe => {
+    // From the top of the screen to the top of the mini player.
+    const way = main.clientHeight - 126
+    root.dataset.drag = "sheet"
+    return {
+      move: (by) =>
+        root.style.setProperty("--pull", Math.min(1, Math.max(0, from + by / way)).toFixed(4)),
+      end: (reach) => {
+        // Going back takes less than opening halfway.
+        const far = Math.abs(reach) > way * 0.2 && Math.sign(reach) === (from ? -1 : 1)
+        if (far && from) setOpen(true)
+        else if (far) shut()
+        flush()
+        // It glides on from where the finger left it.
+        delete root.dataset.drag
+      },
+    }
+  }
+  /** Pulls the cover aside for the track next to this one in the list. */
+  const browse = (sign: number): Swipe | undefined => {
+    if (live() || idle()) return undefined
+    const by = sign < 0 ? 1 : -1
+    const list = sorted().includes(shown()) ? sorted() : tracks
+    const t = list[list.indexOf(shown()) + by]
+    const width = main.clientWidth
+    setPeek(t && { track: t, by })
+    root.dataset.drag = "cover"
+    return {
+      move: (x) => {
+        // Nothing more that way, so it hardly gives.
+        const at = t ? Math.min(width, Math.max(0, x * -by)) * -by : x * 0.2
+        root.style.setProperty("--aside", `${at}px`)
+      },
+      end: (reach) => {
+        // A set may have started under the finger.
+        if (t && !live() && reach * -by > width * 0.35) void start(t, false)
+        flush()
+        delete root.dataset.drag
+        root.style.setProperty("--aside", "0px")
+      },
+    }
+  }
+  /** Swiping right goes back out of a playlist. */
+  const back = (): Swipe => {
+    root.dataset.drag = "page"
+    return {
+      move: (x) => {
+        scroller.style.translate = `${Math.max(0, x) * 0.3}px`
+      },
+      end: (reach) => {
+        delete root.dataset.drag
+        const from = scroller.style.translate
+        scroller.style.translate = ""
+        if (reach > 90) openPlaylist(undefined)
+        else if (!calm())
+          scroller.animate([{ translate: from }, { translate: "0px" }], {
+            duration: 300,
+            easing: "ease-out",
+          })
+      },
+    }
   }
   const start = async (t: Track, show: boolean) => {
     engine.unlock()
@@ -875,9 +949,14 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         </nav>
       </Show>
       <div
-        ref={scroller}
+        ref={(element) => {
+          scroller = element
+          onSwipe(element, (axis, sign) =>
+            axis === "x" && sign > 0 && tab() === "library" && playlist() ? back() : undefined,
+          )
+        }}
         class={cn(
-          "relative isolate min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background",
+          "relative isolate min-h-0 flex-1 touch-pan-y overflow-y-auto overscroll-contain bg-background",
           wide() ? "pb-4" : "pb-24",
         )}
       >
@@ -1144,12 +1223,29 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     <section
       aria-label="Now playing"
       class={cn(
-        "relative min-h-0 flex-1 overflow-hidden rounded-[20px] bg-card",
+        "slider relative min-h-0 flex-1 overflow-hidden rounded-[20px] bg-card",
         short() && "rounded-l-none",
         mode() === "lead" && "brace",
         mode() === "drop" && kind() === "hoist" && "kick",
       )}
     >
+      <For each={peek()?.track === shown() ? [] : [peek()]}>
+        {(beside) => (
+          <Show when={beside}>
+            {(it) => (
+              <img
+                src={it().track.cover}
+                alt=""
+                class="slides absolute inset-0 size-full object-cover"
+                style={{
+                  transform: `translateX(${it().by * 100}%)`,
+                  background: `center / cover url("${it().track.thumb}")`,
+                }}
+              />
+            )}
+          </Show>
+        )}
+      </For>
       <For each={[shown()]}>
         {(t) => (
           <img
@@ -1157,7 +1253,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
             alt=""
             data-out="cover"
             class={cn(
-              "absolute inset-0 size-full object-cover",
+              "slides absolute inset-0 size-full object-cover",
               untrack(side) ? "push-in" : "cover-in",
             )}
             // The small one is here already, and stands in until this one is.
@@ -1221,10 +1317,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
               class="lean"
               style={{ "--lean": "0 5px" }}
               aria-label="Show library"
-              onClick={() => {
-                if (!opening()) setPending(undefined)
-                close()
-              }}
+              onClick={shut}
             >
               <ChevronDown class="size-6" />
             </Button>
@@ -1418,8 +1511,11 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   )
   const Mini = () => (
     <div
+      ref={(element) =>
+        onSwipe(element, (axis, sign) => (axis === "y" && sign < 0 ? pull(1) : undefined))
+      }
       class={cn(
-        "absolute inset-x-2 bottom-[calc(100%+0.375rem)] flex h-16 items-center gap-3 overflow-hidden rounded-full pr-2.5 pl-2.5 shadow-[0_8px_24px_rgb(0_0_0/.5)] ring-1 ring-white/15 transition-[background-color] duration-300 ease-out ring-inset",
+        "absolute inset-x-2 bottom-[calc(100%+0.375rem)] flex h-16 touch-none items-center gap-3 overflow-hidden rounded-full pr-2.5 pl-2.5 shadow-[0_8px_24px_rgb(0_0_0/.5)] ring-1 ring-white/15 transition-[background-color] duration-300 ease-out ring-inset",
         live() ? "bg-played text-black" : "bg-[#262626]",
         !open() && caught() && "caught",
       )}
@@ -1502,7 +1598,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     >
       <div
         class={cn(
-          "flex h-full min-h-0 flex-col transition-[scale] duration-400 ease-out",
+          "behind flex h-full min-h-0 flex-col transition-[scale] duration-400 ease-out",
           !wide() && open() && "scale-94",
         )}
         inert={!wide() && open()}
@@ -1546,12 +1642,25 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         </Show>
       </div>
       <main
+        ref={(element) => {
+          main = element
+          onSwipe(element, (axis, sign, from) => {
+            if (wide()) return undefined
+            // Up leads nowhere, but is no tap on the waveform either.
+            if (axis === "y") return sign > 0 ? pull(0) : NOWHERE
+            // Sideways is for seeking on the waveform.
+            return from.closest('[role="slider"]') ? undefined : browse(sign)
+          })
+        }}
         class={cn(
           "flex h-full min-h-0 bg-background",
           short() ? "flex-row" : "flex-col",
           wide()
             ? "p-3"
-            : cn("sheet absolute inset-0 z-10", !short() && "pt-[env(safe-area-inset-top)]"),
+            : cn(
+                "sheet absolute inset-0 z-10 touch-none",
+                !short() && "pt-[env(safe-area-inset-top)]",
+              ),
         )}
         data-closed={wide() || open() ? undefined : ""}
         inert={!wide() && !open()}

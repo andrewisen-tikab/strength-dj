@@ -213,16 +213,18 @@ button:active:not(:disabled) {
 
 /* The player lives in the mini player. It grows out of it, and shrinks back into it. */
 .sheet {
+  translate: 0 0;
   clip-path: inset(0 0 0 0 round 0px);
-  transition: clip-path 0.5s var(--ease-out);
+  transition:
+    translate 0.5s var(--ease-out),
+    clip-path 0.5s var(--ease-out);
 }
 .sheet[data-closed] {
-  clip-path: inset(
-    calc(100% - 126px - env(safe-area-inset-bottom)) 8px calc(62px + env(safe-area-inset-bottom))
-      8px round 32px
-  );
+  translate: 0 calc(100% - 126px - env(safe-area-inset-bottom));
+  clip-path: inset(0 8px calc(100% - 64px) 8px round 32px);
   visibility: hidden;
   transition:
+    translate 0.42s cubic-bezier(0.5, 0, 0.2, 1),
     clip-path 0.42s cubic-bezier(0.5, 0, 0.2, 1),
     visibility 0s 0.42s;
 }
@@ -234,6 +236,48 @@ button:active:not(:disabled) {
 .sheet[data-closed] > .skin {
   opacity: 1;
   transition: opacity 0.3s ease-in;
+}
+/*
+ * In the hand it goes as far as --pull says: 0 for the whole screen, 1 for the mini player. Letting
+ * go takes this away again, and it moves on by itself from there.
+ */
+[data-drag="sheet"] {
+  & .sheet {
+    translate: 0 calc(var(--pull) * (100% - 126px - env(safe-area-inset-bottom)));
+    clip-path: inset(
+      0 calc(var(--pull) * 8px) calc(var(--pull) * (100% - 64px)) calc(var(--pull) * 8px) round
+        calc(var(--pull) * 32px)
+    );
+    visibility: visible;
+    transition: none;
+  }
+  & .sheet > .skin {
+    opacity: calc(var(--pull) * 2.5 - 1.5);
+    transition: none;
+  }
+  & .behind {
+    scale: calc(0.94 + 0.06 * var(--pull));
+    transition: none;
+  }
+}
+/*
+ * The covers follow a finger sideways, and slide the rest of the way together,
+ * also one that comes in halfway through. --aside is where they are going.
+ */
+@property --slide {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 0px;
+}
+.slider {
+  --slide: var(--aside, 0px);
+  transition: --slide 0.55s var(--ease-out);
+}
+[data-drag="cover"] .slider {
+  transition: none;
+}
+.slides {
+  translate: var(--slide);
 }
 /* The mini player catches it. */
 .caught {
