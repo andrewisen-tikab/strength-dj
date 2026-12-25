@@ -213,6 +213,7 @@ pub struct Prep {
     search: Entity<InputState>,
     bpm: Entity<InputState>,
     press: Entity<SliderState>,
+    cross: Entity<SliderState>,
     focus: FocusHandle,
     saving: Option<Task<()>>,
     /// The window's width when the list was last fitted to it.
@@ -238,6 +239,7 @@ impl Prep {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search title or artist"));
         let bpm = cx.new(|cx| InputState::new(window, cx).min(40.).max(250.).step(0.1));
         let press = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(0.4));
+        let cross = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(0.5));
         let subs = vec![
             cx.subscribe_in(&table, window, |this, _, event: &TableEvent, window, cx| {
                 if let TableEvent::DoubleClickedRow(row) = event {
@@ -263,6 +265,22 @@ impl Prep {
                 },
             ),
             cx.subscribe(&press, |_, _, _: &SliderEvent, cx| cx.notify()),
+            cx.subscribe_in(&cross, window, |this, _, event: &SliderEvent, window, cx| {
+                match event {
+                    SliderEvent::Change(value) => {
+                        let near = (value.start() - 0.5).abs() < 0.04;
+                        this.engine.set_cross(if near { 0.5 } else { value.start() });
+                    }
+                    SliderEvent::Release(value) => {
+                        if (value.start() - 0.5).abs() < 0.04 {
+                            this.move_cross(0.5, window, cx);
+                        }
+                        // The arrow keys go back to moving through the track.
+                        window.focus(&this.focus, cx);
+                    }
+                }
+                cx.notify();
+            }),
             cx.on_app_quit(|this, _| {
                 let _ = this.store.save(&this.saved);
                 async {}
@@ -300,6 +318,7 @@ impl Prep {
             search,
             bpm,
             press,
+            cross,
             focus,
             saving: None,
             fitted: px(0.),
@@ -688,9 +707,27 @@ impl Prep {
         cx.notify();
     }
 
+    fn move_cross(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
+        self.engine.set_cross(to);
+        self.cross.update(cx, |slider, cx| slider.set_value(to, window, cx));
+        cx.notify();
+    }
+
+    /// The player to switch to: the one that is heard the least.
+    fn other_deck(&self) -> usize {
+        let heard = |d: usize| {
+            let view = self.decks[d].view;
+            if view.playing { view.level } else { 0. }
+        };
+        if heard(1) > heard(0) { 0 } else { 1 }
+    }
+
     /// Fades from one player's music to the other's rest loop, as when picking another track.
     fn switch_to(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
         const SECONDS: f32 = 4.;
+        // Both volumes are the fade's to change, so the crossfader steps out of the way.
+        self.engine.center_cross();
+        self.move_cross(0.5, window, cx);
         self.go_to_rest(to, cx);
         self.play(to, window, cx);
         self.engine.fade(to, Some(0.), 1., SECONDS, false);
@@ -1368,8 +1405,7 @@ impl Prep {
 
     fn set_mode(&mut self, mode: Mode, cx: &mut Context<Self>) {
         if self.two {
-            self.two = false;
-            self.sync_rows(cx);
+            self.set_two(false, cx);
         }
         self.mode = mode;
         cx.notify();
@@ -1377,13 +1413,12 @@ impl Prep {
 
     fn set_two(&mut self, two: bool, cx: &mut Context<Self>) {
         self.two = two;
+        // One player alone is always heard, wherever the crossfader was left.
+        self.engine.set_cross(if two { self.cross.read(cx).value().start() } else { 0.5 });
         if !two {
-            self.engine.pause(1 - self.active);
-            // One player is always the first, so its track stays where it is on screen.
-            if self.active == 1 {
-                self.active = 0;
-                self.engine.pause(1);
-            }
+            // The second player is out of sight, so it must not go on playing.
+            self.engine.pause(1);
+            self.active = 0;
         }
         self.sync_deck(0);
         self.sync_deck(1);

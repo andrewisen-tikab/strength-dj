@@ -44,6 +44,8 @@ While developing, run `cargo run` in `prep/`.
 
 With two players, the keys work on player A, and **Shift with the same key works on player B**: Space, ← →,
 [ ], S, Home and Enter. Drag a track from the list onto the player you want it on. Files from the Finder work too.
+The crossfader sets how much you hear of each. Both are at full volume in the middle, and a click on **A** or **B**
+goes all the way to that player.
 
 Drag or scroll sideways on the large waveform to move through the song, and scroll up or down to zoom.
 

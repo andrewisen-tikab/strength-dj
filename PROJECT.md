@@ -64,7 +64,8 @@ and the track collection with waveform previews below. See the
 - **Playback:** plays and seeks freely in any **Track**, and previews loops and
   the full **Lead-in**.
 - **Two players:** loads two tracks side by side to hear how the **Player** will
-  switch from one **Rest Loop** to the other. Nothing is saved for the pair.
+  switch from one **Rest Loop** to the other. Each player has its own keys, and a crossfader
+  sets how much is heard of each. Nothing is saved for the pair.
 - **Export:** produces one folder containing the **Player**, the track data and
   copies of the MP3 files. Tracks without a complete **Drop** are left out.
   The user uploads the folder with an FTP program.

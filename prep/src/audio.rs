@@ -39,6 +39,17 @@ struct Deck {
     beat: i64,
 }
 
+/// How loud each deck is with the crossfader somewhere from 0 to 1. Both are full in the middle, and
+/// going to one side only turns the other down.
+fn sides(cross: f32) -> [f32; 2] {
+    [2. * (1. - cross), 2. * cross].map(|v| v.clamp(0., 1.))
+}
+
+/// How much of the way the crossfader's volumes change in a second, so that moving it never clicks.
+const SMOOTH: f32 = 30.;
+/// How fast the limiter lets go again, in volume a second.
+const RECOVER: f32 = 1.5;
+
 /// Seconds the sound before and after a jump overlap.
 const SEAM: f64 = 0.006;
 
@@ -130,9 +141,13 @@ struct Click {
     accent: bool,
 }
 
-#[derive(Default)]
 struct Mixer {
     decks: [Deck; 2],
+    /// The volumes that the crossfader asks for, and what they are right now.
+    sides: [f32; 2],
+    levels: [f32; 2],
+    /// How much is taken off so that two loud tracks together do not distort.
+    limit: f32,
     metronome: bool,
     click: Option<Click>,
     /// Where each deck was at the start of the last piece of sound, and when that is heard.
@@ -141,15 +156,34 @@ struct Mixer {
     fault: Option<String>,
 }
 
+impl Default for Mixer {
+    fn default() -> Self {
+        Self {
+            decks: Default::default(),
+            sides: sides(0.5),
+            levels: sides(0.5),
+            limit: 0.,
+            metronome: false,
+            click: None,
+            heard: None,
+            silent: false,
+            fault: None,
+        }
+    }
+}
+
 impl Mixer {
     fn render(&mut self, out: &mut [f32], channels: usize, rate: f64) {
         let step = 1. / rate;
         for frame in out.chunks_mut(channels) {
             let mut sum = [0f32; 2];
-            for deck in &mut self.decks {
+            for (i, deck) in self.decks.iter_mut().enumerate() {
                 let (sound, beat) = deck.next(step);
-                sum[0] += sound[0];
-                sum[1] += sound[1];
+                let level = &mut self.levels[i];
+                *level +=
+                    (self.sides[i] - *level).clamp(-SMOOTH * step as f32, SMOOTH * step as f32);
+                sum[0] += sound[0] * *level;
+                sum[1] += sound[1] * *level;
                 if let Some(accent) = beat.filter(|_| self.metronome) {
                     self.click = Some(Click { at: 0., accent });
                 }
@@ -163,6 +197,9 @@ impl Mixer {
                     self.click = None;
                 }
             }
+            let over = 1. - 1. / sum[0].abs().max(sum[1].abs()).max(1.);
+            self.limit = over.max(self.limit - RECOVER * step as f32);
+            sum = sum.map(|v| v * (1. - self.limit));
             if self.silent {
                 sum = [0.; 2];
             }
@@ -185,7 +222,8 @@ pub struct View {
     pub playing: bool,
     /// Seconds until a planned jump.
     pub jump_in: Option<f64>,
-    pub gain: f32,
+    /// How loud it is, with the crossfader and any fade.
+    pub level: f32,
 }
 
 pub struct Engine {
@@ -329,6 +367,21 @@ impl Engine {
         self.deck(deck, |d| d.jump = None);
     }
 
+    /// Moves the crossfader, from 0 for only the first deck to 1 for only the second.
+    pub fn set_cross(&self, cross: f32) {
+        self.lock().sides = sides(cross);
+    }
+
+    /// Puts the crossfader in the middle for a fade, with a deck staying as loud as it was heard.
+    pub fn center_cross(&self) {
+        let mut mixer = self.lock();
+        let levels = mixer.levels;
+        for (deck, level) in mixer.decks.iter_mut().zip(levels) {
+            deck.gain *= level;
+        }
+        (mixer.sides, mixer.levels) = (sides(0.5), sides(0.5));
+    }
+
     /// Changes the volume over some seconds, and can stop the deck when it gets to nothing.
     pub fn fade(&self, deck: usize, from: Option<f32>, to: f32, seconds: f32, stop: bool) {
         self.deck(deck, |d| {
@@ -341,8 +394,9 @@ impl Engine {
     pub fn view(&self, deck: usize) -> View {
         let mixer = self.lock();
         let d = &mixer.decks[deck];
+        let level = d.gain * mixer.levels[deck];
         let mut view =
-            View { pos: d.pos, playing: d.playing, jump_in: d.jump.map(|j| j.left), gain: d.gain };
+            View { pos: d.pos, playing: d.playing, jump_in: d.jump.map(|j| j.left), level };
         // What is heard now is a little behind what has been handed to the speakers.
         if let Some((from, at)) = mixer.heard.filter(|_| d.playing) {
             let now = Instant::now();
@@ -432,9 +486,44 @@ mod tests {
         let second = engine(9, 1.);
         second.fade(0, None, 0., 2., true);
         run(&second, 1., 44_100.);
-        assert!((second.view(0).gain - 0.5).abs() < 0.01);
+        assert!((second.view(0).level - 0.5).abs() < 0.01);
         run(&second, 1.1, 44_100.);
         assert!(!second.view(0).playing);
+    }
+
+    #[test]
+    fn the_crossfader_turns_down_the_other_deck() {
+        let engine = engine(20, 1.);
+        engine.load(1, Some(ramp(20)), Grid::steady(120., 0.), 1.);
+        engine.lock().decks[1].playing = true;
+        let levels = |cross: f32| {
+            engine.set_cross(cross);
+            run(&engine, 0.1, 44_100.);
+            [0, 1].map(|d| engine.view(d).level)
+        };
+        assert_eq!(levels(0.5), [1., 1.]);
+        assert_eq!(levels(0.), [1., 0.]);
+        assert_eq!(levels(1.), [0., 1.]);
+        assert_eq!(levels(0.75), [0.5, 1.]);
+        // A fade starts from what is heard, whatever the crossfader was at.
+        engine.center_cross();
+        assert_eq!([0, 1].map(|d| engine.view(d).level), [0.5, 1.]);
+    }
+
+    #[test]
+    fn two_loud_tracks_do_not_distort() {
+        let engine = Engine { mixer: Arc::default(), stream: None, tried: None };
+        for deck in 0..2 {
+            let loud = Audio { frames: vec![[30_000, -30_000]; RATE as usize] };
+            engine.load(deck, Some(Arc::new(loud)), Grid::steady(120., 0.), 0.);
+            engine.lock().decks[deck].playing = true;
+        }
+        run(&engine, 0.2, 44_100.);
+        // Everything is turned down together, and nothing is cut off at the top.
+        assert!((engine.lock().limit - (1. - 32_768. / 60_000.)).abs() < 0.001);
+        engine.pause(1);
+        run(&engine, 0.5, 44_100.);
+        assert_eq!(engine.lock().limit, 0.);
     }
 
     #[test]

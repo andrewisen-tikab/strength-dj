@@ -374,10 +374,20 @@ impl Prep {
         cx.notify();
     }
 
+    /// The letter at each end of the crossfader, which moves it all the way there.
+    fn cross_end(&self, deck: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        Button::new(("cross", deck))
+            .label(DECKS[deck])
+            .ghost()
+            .xsmall()
+            .tooltip(format!("Only player {}", DECKS[deck]))
+            .on_click(cx.listener(move |s, _, w, cx| s.move_cross(deck as f32, w, cx)))
+    }
+
     /// Both players' parts, with the button that goes from one to the other between them.
     pub(super) fn two_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let to = if self.decks[0].view.playing || !self.decks[1].view.playing { 1 } else { 0 };
+        let to = self.other_deck();
         let ready = self.decks[to].track.is_some() && self.decks[1 - to].track.is_some();
         let mut half = |deck: usize| {
             v_flex()
@@ -404,7 +414,7 @@ impl Prep {
         };
         let (a, b) = (half(0), half(1));
         let gains =
-            [0, 1].map(|d| if self.decks[d].view.playing { self.decks[d].view.gain } else { 0. });
+            [0, 1].map(|d| if self.decks[d].view.playing { self.decks[d].view.level } else { 0. });
         v_flex()
             .w(px(296.))
             .flex_none()
@@ -418,14 +428,35 @@ impl Prep {
                 v_flex()
                     .gap_2()
                     .child(Button::new("switch").icon(icon("arrow-left-right")).label(format!("Switch to {}", DECKS[to])).primary().small().w_full().disabled(!ready).on_click(cx.listener(move |s, _, w, cx| s.switch_to(to, w, cx))))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(self.cross_end(0, cx))
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .child(
+                                        // The slider's own track fills up from the left, as if A were nothing.
+                                        h_flex().absolute().inset_0().justify_center().child(
+                                            div().absolute().left_0().right_0().h(px(4.)).rounded_full().bg(white().opacity(0.22)),
+                                        ).child(div().w(px(2.)).h(px(12.)).rounded_full().bg(white().opacity(0.4))),
+                                    )
+                                    .child(
+                                        Slider::new(&self.cross)
+                                            .bg(gpui_kit::transparent_black())
+                                            .text_color(white())
+                                            .accessibility_label("Crossfader between player A and B"),
+                                    ),
+                            )
+                            .child(self.cross_end(1, cx)),
+                    )
                     .child(h_flex().gap_2().children([0, 1].map(|d| {
                         h_flex()
                             .flex_1()
-                            .gap_1p5()
-                            .child(div().text_xs().text_color(muted).child(DECKS[d]))
                             .child(div().flex_1().h(px(4.)).rounded_full().bg(cx.theme().secondary).child(div().h_full().rounded_full().bg(white()).w(relative(gains[d]))))
                     })))
-                    .child(div().text_xs().text_color(muted).child("A 4-second fade between rest loops, as on the phone. Nothing is saved for the pair.")),
+                    .child(div().text_xs().text_color(muted).child("Switch fades between rest loops in 4 seconds, as on the phone. Nothing is saved for the pair.")),
             )
             .child(b)
             .text_color(if self.two { cx.theme().foreground } else { ink() })
