@@ -58,7 +58,8 @@ and the track collection with waveform previews below. See the
   the first beat, type a BPM, or double or halve it. Mash-ups can have any number
   of **Tempo Changes**, each at the start of a bar.
 - **Marking:** the user marks one or more **Drops**, each with a **Rest Loop**,
-  **Build-up** and **Drop Section**, by hand on a large waveform. Markers snap to bars, and loops are
+  **Build-up** and **Drop Section**, on a large waveform. The app suggests them from where the bass
+  comes back, and exports a track once the user has checked them. Markers snap to bars, and loops are
   whole **Phrases**.
 - **Playback:** plays and seeks freely in any **Track**, and previews loops and
   the full **Lead-in**.
@@ -139,7 +140,6 @@ cannot disturb a lift.
 - Controls on the lock screen or headphones. Whether an iPhone allows them is
   worth testing early.
 - Tempo matching and EQ-aware transitions.
-- Automatic detection of a track's parts.
 
 ## 8. Non-goals
 
@@ -157,7 +157,8 @@ cannot disturb a lift.
   The beatgrid is a list of tempos, and parts are counted in bars from its first
   beat. It may still change.
 - The **Preparation App** decodes with macOS's own `afconvert`, plays with `cpal`,
-  and detects the **Beatgrid** with its own code in `prep/src/analyse.rs`.
+  and detects the **Beatgrid** and the parts with its own code in `prep/src/analyse.rs` and
+  `prep/src/parts.rs`.
 - Both apps work out the **Lead-in** themselves, and are tested against the same
   cases in `shared/lead-in.json`.
 - Keeping marker positions aligned between the Mac and Safari, since MP3 decoders

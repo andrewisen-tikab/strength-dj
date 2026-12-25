@@ -18,8 +18,10 @@ While developing, run `cargo run` in `prep/`.
 1. **Import** songs, or drop files or folders on the list. The files stay where they are.
 2. **Grid:** turn on the metronome and listen. Move the grid until the tall lines sit on the kicks.
    For a mash-up, put the playhead where the tempo changes and press **Tempo change here**.
-3. **Parts:** play to where a part starts and press `1` for the rest loop, `2` for the build-up or `3` for the drop.
-   Drag the edges to adjust. **+** adds another drop.
+3. **Parts:** the app suggests drops where the bass comes back. Listen to each one's lead-in, then press
+   **They're right**. A track with unchecked suggestions is not exported.
+   To mark parts yourself, play to where a part starts and press `1` for the rest loop, `2` for the build-up or `3` for the drop.
+   Drag the edges to adjust. **+** adds another drop. Right-click a track to have its parts suggested again.
 4. **Lead-in:** hear what the phone will play after Start set.
 5. **Export**, then upload the folder.
 
@@ -40,6 +42,9 @@ While developing, run `cargo run` in `prep/`.
 | ⌘1 to ⌘4 | Grid, Parts, Lead-in, Two players |
 | ⌘O, ⌘E, ⌘F | Import, export, search |
 
+With two players, the keys work on player A, and **Shift with the same key works on player B**: Space, ← →,
+[ ], S, Home and Enter. Drag a track from the list onto the player you want it on. Files from the Finder work too.
+
 Drag or scroll sideways on the large waveform to move through the song, and scroll up or down to zoom.
 
 ## Where things are kept
@@ -47,5 +52,6 @@ Drag or scroll sideways on the large waveform to move through the song, and scro
 The collection is in `~/Library/Application Support/Strength DJ`. It holds the marks, covers and waveforms, never the music.
 
 `strength-dj --add <files>` adds songs without opening the window, and takes a Player's `library.json` with its parts.
-`strength-dj --grid <files>` prints the suggested beatgrids. `STRENGTH_DJ_HOME` uses another folder, and
+`strength-dj --grid <files>` prints the suggested beatgrids, and `--parts` compares the suggested
+parts with the ones in the collection. `STRENGTH_DJ_HOME` uses another folder, and
 `STRENGTH_DJ_SILENT=1` plays without sound.

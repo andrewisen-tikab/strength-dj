@@ -24,9 +24,13 @@ pub struct Analysis {
     pub grid: Option<Grid>,
 }
 
+/// Both channels as one, from -1 to 1.
+pub fn mono(audio: &Audio) -> Vec<f32> {
+    audio.frames.iter().map(|[l, r]| (f32::from(*l) + f32::from(*r)) / 65536.).collect()
+}
+
 pub fn analyse(audio: &Audio) -> Analysis {
-    let mono: Vec<f32> =
-        audio.frames.iter().map(|[l, r]| (f32::from(*l) + f32::from(*r)) / 65536.).collect();
+    let mono = mono(audio);
     Analysis { wave: wave(&mono), grid: detect(&mono) }
 }
 
@@ -448,7 +452,7 @@ fn running_power(samples: &[f32]) -> Vec<f64> {
     all
 }
 
-struct Loudness {
+pub struct Loudness {
     low: Vec<f64>,
     middle: Vec<f64>,
     high: Vec<f64>,
@@ -456,7 +460,7 @@ struct Loudness {
 }
 
 impl Loudness {
-    fn new(mono: &[f32]) -> Self {
+    pub fn new(mono: &[f32]) -> Self {
         let power = |from, to| running_power(&band(mono, from, to));
         Self {
             low: power(None, Some(120.)),
@@ -470,6 +474,11 @@ impl Loudness {
         let at = |t: f64| ((t.max(0.) * f64::from(RATE)) as usize).min(power.len() - 1);
         let (a, z) = (at(from), at(to));
         ((power[z] - power[a]) / (z - a).max(1) as f64).max(0.).sqrt()
+    }
+
+    /// The low, middle and high sounds in a stretch.
+    pub fn between(&self, from: f64, to: f64) -> [f64; 3] {
+        [&self.low, &self.middle, &self.high].map(|p| Self::level(p, from, to))
     }
 
     /// Where the bars start. Checks half beats too, since loud claps or basslines between the beats

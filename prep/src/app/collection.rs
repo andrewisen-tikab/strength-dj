@@ -87,6 +87,38 @@ impl Row {
     }
 }
 
+/// A track being dragged from the list to a player.
+#[derive(Clone)]
+pub struct Carried {
+    pub id: u32,
+    title: SharedString,
+    thumb: PathBuf,
+    /// Where in the row it was taken hold of, so that it is drawn next to the pointer.
+    held: Point<Pixels>,
+}
+
+impl Render for Carried {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().pl(self.held.x + px(12.)).pt(self.held.y + px(8.)).child(
+            h_flex()
+                .gap_2()
+                .p_1p5()
+                .pr_3()
+                .max_w(px(320.))
+                .rounded(cx.theme().radius)
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover)
+                .text_color(cx.theme().foreground)
+                .shadow_lg()
+                .text_sm()
+                .font_medium()
+                .child(img(self.thumb.clone()).size(px(26.)).rounded(px(3.)).flex_none())
+                .child(div().truncate().child(self.title.clone())),
+        )
+    }
+}
+
 pub struct Rows {
     app: WeakEntity<Prep>,
     pub rows: Vec<Row>,
@@ -186,6 +218,23 @@ impl TableDelegate for Rows {
             6 => row.status.text().into(),
             _ => return None,
         })
+    }
+
+    fn render_tr(
+        &mut self,
+        ix: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        let row = div().id(("row", ix));
+        let Some(r) = self.rows.get(ix) else { return row };
+        let carried = Carried {
+            id: r.id,
+            title: r.title.clone(),
+            thumb: r.thumb.clone(),
+            held: point(px(0.), px(0.)),
+        };
+        row.on_drag(carried, |c, held, _, cx| cx.new(|_| Carried { held, ..c.clone() }))
     }
 
     fn render_td(
@@ -291,6 +340,7 @@ impl TableDelegate for Rows {
         menu.separator()
             .item(item("Edit details…", |s, id, w, cx| s.edit_details(id, w, cx)))
             .item(item("Detect the beatgrid again", |s, id, w, cx| s.detect_again(id, w, cx)))
+            .item(item("Suggest the parts again", |s, id, w, cx| s.suggest_again(id, w, cx)))
             .item(item("Show in Finder", |s, id, _, cx| {
                 if let Some(track) = s.track(id) {
                     cx.reveal_path(&track.path);
@@ -378,7 +428,11 @@ impl Prep {
                             .small()
                             .secondary()
                             .disabled(picked.is_none())
-                            .tooltip("Load the selected track to player A")
+                            .tooltip_with_action(
+                                "Load the selected track to player A",
+                                &LoadSelected,
+                                None,
+                            )
                             .on_click(load(0)),
                     )
                     .child(
@@ -387,7 +441,11 @@ impl Prep {
                             .small()
                             .secondary()
                             .disabled(picked.is_none())
-                            .tooltip("Load the selected track to player B")
+                            .tooltip_with_action(
+                                "Load the selected track to player B",
+                                &LoadSelectedB,
+                                None,
+                            )
                             .on_click(load(1)),
                     )
             })
@@ -436,6 +494,8 @@ impl Prep {
                     .absolute()
                     .inset_0()
                     .invisible()
+                    // Without a group of its own, it would never notice the drag.
+                    .group("add-here")
                     .group_drag_over::<ExternalPaths>("collection", |e| e.visible())
                     .items_center()
                     .justify_center()

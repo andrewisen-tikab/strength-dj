@@ -3,7 +3,8 @@ use crate::{
     analyse::{Analysis, OVERVIEW, Wave, analyse},
     decode::{decode, name_from_file, read_tags},
     grid::{Bars, Grid, Tempo},
-    track::{Drop, Track},
+    parts,
+    track::{Drop, Parts, Track},
 };
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
@@ -135,17 +136,22 @@ impl Store {
         let artist = tags.artist.unwrap_or(artist);
         self.save_wave(id, &wave)?;
         let color = self.save_cover(id, tags.cover.as_deref(), &title)?;
-        Ok(Track {
+        let grid = grid.unwrap_or_else(|| Grid::steady(tags.bpm.unwrap_or(128.), 0.));
+        let drops = parts::suggest(&audio, &grid);
+        let mut track = Track {
             id,
             path: path.to_owned(),
             artist: if artist.is_empty() { "Unknown artist".into() } else { artist },
             title,
             duration: audio.seconds(),
-            grid: grid.unwrap_or_else(|| Grid::steady(tags.bpm.unwrap_or(128.), 0.)),
+            grid,
             drops: Vec::new(),
             color,
             grid_checked: false,
-        })
+            parts: Parts::New,
+        };
+        track.suggest(drops);
+        Ok(track)
     }
 
     /// Stores a picture in the sizes the Player needs, and returns its main colour.
@@ -237,6 +243,7 @@ impl Store {
         track.title.clone_from(&from.title);
         track.artist.clone_from(&from.artist);
         track.grid_checked = true;
+        track.parts = Parts::Checked;
         track.drops = from
             .drops
             .iter()

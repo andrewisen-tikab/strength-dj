@@ -177,6 +177,7 @@ impl Prep {
                     })
             })
             .collect();
+        let suggested = edit && self.on(deck).is_some_and(|t| t.parts == Parts::Suggested);
         let help = if self.drop_on(deck).is_some_and(|d| d.is_complete()) {
             "Drag an edge to move or resize a part. Edges snap to bars, and the build-up always ends at the drop."
         } else {
@@ -188,6 +189,19 @@ impl Prep {
                 e.child(div().pb_1().child(self.drop_tabs(deck, edit, cx)))
             })
             .children(rows)
+            .when(suggested, |e| {
+                e.child(
+                    v_flex()
+                        .mt_2()
+                        .gap_2()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .child(div().text_sm().child("These parts were suggested from the audio. Listen to each drop's lead-in, and move what is off. The track is exported once you say they're right."))
+                        .child(Button::new("parts-right").icon(IconName::Check).label("They're right").small().secondary().on_click(cx.listener(|s, _, _, cx| s.parts_are_right(cx)))),
+                )
+            })
             .when(edit, |e| e.child(div().pt_2().text_sm().text_color(muted).child(help)))
     }
 

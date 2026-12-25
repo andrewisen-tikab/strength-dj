@@ -8,11 +8,12 @@ use crate::{
     audio::{Engine, View},
     decode::{Audio, decode},
     grid::{BARS_PER_PHRASE, Bars, Grid, Plan, bpm_text, plan_lead_in},
+    parts,
     store::{Collection, Store, read_player_library},
-    track::{Drop, Part, Track},
+    track::{Drop, Part, Parts, Track},
     wave::{Levels, picture},
 };
-use collection::{Filter, Row, Rows};
+use collection::{Carried, Filter, Row, Rows};
 use gpui_kit::{
     component::{
         WindowExt as _,
@@ -40,15 +41,18 @@ actions!(
         Export,
         Import,
         LoadSelected,
+        LoadSelectedB,
         Mark1,
         Mark2,
         Mark3,
         NextDrop,
+        NextDropB,
         NudgeLater,
         NudgeEarlier,
         PhraseBack,
         PhraseForward,
         PreviousDrop,
+        PreviousDropB,
         Quit,
         Redo,
         RemoveSelected,
@@ -57,10 +61,13 @@ actions!(
         ShowLeadIn,
         ShowParts,
         StartSet,
+        StartSetB,
         ToRest,
+        ToRestB,
         ToggleLoop,
         ToggleMetronome,
         TogglePlay,
+        TogglePlayB,
         ToggleTwo,
         Undo,
         ZoomIn,
@@ -116,11 +123,18 @@ struct Before {
     grid: Grid,
     drops: Vec<Drop>,
     checked: bool,
+    parts: Parts,
 }
 
 impl Before {
     fn of(t: &Track) -> Self {
-        Self { id: t.id, grid: t.grid.clone(), drops: t.drops.clone(), checked: t.grid_checked }
+        Self {
+            id: t.id,
+            grid: t.grid.clone(),
+            drops: t.drops.clone(),
+            checked: t.grid_checked,
+            parts: t.parts,
+        }
     }
 }
 
@@ -161,6 +175,8 @@ struct Importing {
     total: usize,
     failed: Vec<String>,
     added: Vec<u32>,
+    /// The player that the files were dropped on.
+    load_to: Option<usize>,
 }
 
 pub struct Prep {
@@ -296,6 +312,7 @@ impl Prep {
         if let Some(id) = this.saved.tracks.first().map(|t| t.id) {
             this.load(0, id, window, cx);
         }
+        this.suggest_missing(window, cx);
         this
     }
 
@@ -548,8 +565,8 @@ impl Prep {
     }
 
     /// Goes some bars back or on, landing on a bar line.
-    fn step(&mut self, bars: i32, cx: &mut Context<Self>) {
-        let deck = self.active;
+    fn step(&mut self, deck: usize, bars: i32, cx: &mut Context<Self>) {
+        self.active = deck;
         let Some(track) = self.on(deck) else { return };
         let bar = track.grid.bar_of(self.pos(deck));
         let line = if bars < 0 { (bar - 0.1).ceil() } else { (bar + 0.1).floor() };
@@ -719,6 +736,10 @@ impl Prep {
         let Some(track) = self.track_mut(id) else { return };
         let before = Before::of(track);
         change(track);
+        // With the suggested parts gone, what the user marks next is their own.
+        if track.drops.is_empty() && track.parts == Parts::Suggested {
+            track.parts = Parts::Checked;
+        }
         if Before::of(track) == before {
             return;
         }
@@ -752,6 +773,7 @@ impl Prep {
         let Some(track) = self.track_mut(to.id) else { return };
         let now = Before::of(track);
         (track.grid, track.drops, track.grid_checked) = (to.grid, to.drops, to.checked);
+        track.parts = to.parts;
         if back { &mut self.redo } else { &mut self.undo }.push(now);
         self.last_edit = None;
         self.changed(to.id, cx);
@@ -903,6 +925,11 @@ impl Prep {
         self.edit("checked", id, cx, |t| t.grid_checked = true);
     }
 
+    fn parts_are_right(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.decks[self.active].track else { return };
+        self.edit("parts checked", id, cx, |t| t.parts = Parts::Checked);
+    }
+
     /// Keeps the BPM box on the tempo under the playhead, but never while the user types in it.
     fn show_bpm(&mut self, always: bool, window: &mut Window, cx: &mut Context<Self>) {
         let index = self.tempo_index();
@@ -953,6 +980,7 @@ impl Prep {
             total: 0,
             failed: Vec::new(),
             added: Vec::new(),
+            load_to: None,
         });
         state.total += files.len();
         state.waiting.extend(files);
@@ -961,6 +989,32 @@ impl Prep {
             self.import_next(window, cx);
         }
         self.imported(window, cx);
+    }
+
+    /// Files dropped on a player are added to the collection if they are new, and the first is loaded.
+    fn drop_files(
+        &mut self,
+        deck: usize,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut files = Vec::new();
+        for path in paths {
+            find_audio(&path.canonicalize().unwrap_or(path.clone()), &mut files);
+        }
+        let known = |f: &PathBuf| self.saved.tracks.iter().find(|t| t.path == *f).map(|t| t.id);
+        let first = files.first().and_then(known);
+        let new = files.is_empty() || files.iter().any(|f| known(f).is_none());
+        if let Some(id) = first {
+            self.load(deck, id, window, cx);
+        }
+        if new {
+            self.import(paths.to_vec(), window, cx);
+            if let Some(state) = self.importing.as_mut().filter(|_| first.is_none()) {
+                state.load_to = Some(deck);
+            }
+        }
     }
 
     /// Files are read at the same time, so numbers are handed out before the tracks exist.
@@ -1011,11 +1065,13 @@ impl Prep {
         };
         if !state.added.is_empty() {
             let text = format!(
-                "Added {}. Check the beatgrid before marking parts.",
+                "Added {}. Check the beatgrid, then the suggested parts.",
                 plural(state.added.len(), "track")
             );
             window.push_notification(Notification::success(text), cx);
-            if self.decks[self.active].track.is_none() {
+            if let Some(deck) = state.load_to {
+                self.load(deck, state.added[0], window, cx);
+            } else if self.decks[self.active].track.is_none() {
                 self.load(self.active, state.added[0], window, cx);
                 self.set_mode(Mode::Grid, cx);
             }
@@ -1073,17 +1129,24 @@ impl Prep {
     fn detect_again(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.track(id).map(|t| t.path.clone()) else { return };
         cx.spawn_in(window, async move |this, cx| {
-            let grid = cx
-                .background_spawn(
-                    async move { decode(&path).map(|a| crate::analyse::analyse(&a).grid) },
-                )
-                .await;
+            let work = cx.background_spawn(async move {
+                let audio = decode(&path)?;
+                let grid = crate::analyse::analyse(&audio).grid;
+                anyhow::Ok(grid.map(|grid| (parts::suggest(&audio, &grid), grid)))
+            });
+            let grid = work.await;
             let _ = this.update_in(cx, |this, window, cx| match grid {
-                Ok(Some(grid)) => {
+                Ok(Some((drops, grid))) => {
                     let text = format!("Found {} BPM", grid.text());
                     this.edit("detect", id, cx, |t| {
                         t.set_grid(grid);
                         t.grid_checked = false;
+                        // Suggested parts follow the new beatgrid. The user's own are kept.
+                        if t.parts != Parts::Checked
+                            && (t.drops.is_empty() || t.parts == Parts::Suggested)
+                        {
+                            t.suggest(drops);
+                        }
                     });
                     this.show_bpm(true, window, cx);
                     window.push_notification(Notification::success(text), cx);
@@ -1093,6 +1156,83 @@ impl Prep {
                 }
                 Err(error) => {
                     window.push_notification(Notification::error(format!("{error:#}")), cx)
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Replaces a track's parts with suggested ones. Can be undone.
+    fn suggest_again(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((path, grid)) = self.track(id).map(|t| (t.path.clone(), t.grid.clone())) else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let work = cx
+                .background_spawn(async move { decode(&path).map(|a| parts::suggest(&a, &grid)) });
+            let drops = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let note = match drops {
+                    Ok(drops) if drops.is_empty() => {
+                        Notification::warning("No clear drop was found")
+                    }
+                    Ok(drops) => {
+                        let text = format!("Suggested {}", plural(drops.len(), "drop"));
+                        this.edit("suggest", id, cx, |t| t.suggest(drops));
+                        Notification::success(text)
+                    }
+                    Err(error) => Notification::error(format!("{error:#}")),
+                };
+                window.push_notification(note, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Suggests parts for tracks added before the app could do that.
+    fn suggest_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let missing = |t: &Track| t.drops.is_empty() && t.parts == Parts::New;
+        let waiting: Vec<_> = self
+            .saved
+            .tracks
+            .iter()
+            .filter(|t| missing(t))
+            .map(|t| (t.id, t.path.clone(), t.grid.clone()))
+            .collect();
+        if waiting.is_empty() {
+            return;
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            let mut count = 0;
+            for (id, path, grid) in waiting {
+                let from = grid.clone();
+                let work =
+                    cx.background_spawn(
+                        async move { decode(&path).map(|a| parts::suggest(&a, &from)) },
+                    );
+                // A missing file is tried again the next time the app starts.
+                let Ok(drops) = work.await else { continue };
+                let done = this.update(cx, |this, cx| {
+                    // The user may have marked it or changed the beatgrid in the meantime.
+                    let Some(track) = this.track_mut(id).filter(|t| missing(t) && t.grid == grid)
+                    else {
+                        return;
+                    };
+                    count += usize::from(!drops.is_empty());
+                    track.suggest(drops);
+                    this.changed(id, cx);
+                });
+                if done.is_err() {
+                    return;
+                }
+            }
+            let _ = this.update_in(cx, |_, window, cx| {
+                if count > 0 {
+                    let text = format!(
+                        "Suggested parts for {}. Listen to them before you export.",
+                        plural(count, "track")
+                    );
+                    window.push_notification(Notification::success(text), cx);
                 }
             });
         })
@@ -1282,8 +1422,13 @@ impl Prep {
         [&self.search, &self.bpm].iter().any(|i| i.read(cx).focus_handle(cx).is_focused(window))
     }
 
-    fn next_drop(&mut self, by: isize, cx: &mut Context<Self>) {
-        let deck = self.active;
+    /// The player that a key without Shift works on. With two players, that is always the first.
+    fn key_deck(&self) -> usize {
+        if self.two { 0 } else { self.active }
+    }
+
+    fn next_drop(&mut self, deck: usize, by: isize, cx: &mut Context<Self>) {
+        self.active = deck;
         let count = self.on(deck).map_or(0, |t| t.drops.len());
         let to = self.decks[deck].drop.saturating_add_signed(by);
         if to < count {
@@ -1304,23 +1449,30 @@ impl Prep {
             };
         }
         let root = on!(root,
-            TogglePlay => |s, w, cx| s.toggle_play(s.active, w, cx),
-            BarBack => |s, _w, cx| s.step(-1, cx),
-            BarForward => |s, _w, cx| s.step(1, cx),
-            PhraseBack => |s, _w, cx| s.step(-4, cx),
-            PhraseForward => |s, _w, cx| s.step(4, cx),
-            ToRest => |s, _w, cx| s.go_to_rest(s.active, cx),
+            TogglePlay => |s, w, cx| s.toggle_play(s.key_deck(), w, cx),
+            BarBack => |s, _w, cx| s.step(s.key_deck(), -1, cx),
+            BarForward => |s, _w, cx| s.step(s.key_deck(), 1, cx),
+            // Shift means the second player when there are two.
+            PhraseBack => |s, _w, cx| if s.two { s.step(1, -1, cx) } else { s.step(0, -4, cx) },
+            PhraseForward => |s, _w, cx| if s.two { s.step(1, 1, cx) } else { s.step(0, 4, cx) },
+            ToRest => |s, _w, cx| s.go_to_rest(s.key_deck(), cx),
+            TogglePlayB => |s, w, cx| if s.two { s.toggle_play(1, w, cx) },
+            ToRestB => |s, _w, cx| if s.two { s.go_to_rest(1, cx) },
+            StartSetB => |s, w, cx| if s.two { s.start_set(1, None, w, cx) },
+            PreviousDropB => |s, _w, cx| if s.two { s.next_drop(1, -1, cx) },
+            NextDropB => |s, _w, cx| if s.two { s.next_drop(1, 1, cx) },
+            LoadSelectedB => |s, w, cx| if let Some(id) = s.selected(cx).filter(|_| s.two) { s.load(1, id, w, cx) },
             Mark1 => |s, _w, cx| s.mark(Part::Rest, cx),
             Mark2 => |s, _w, cx| s.mark(Part::Build, cx),
             Mark3 => |s, _w, cx| s.mark(Part::Section, cx),
             NudgeEarlier => |s, _w, cx| s.nudge(-0.005, cx),
             NudgeLater => |s, _w, cx| s.nudge(0.005, cx),
-            PreviousDrop => |s, _w, cx| s.next_drop(-1, cx),
-            NextDrop => |s, _w, cx| s.next_drop(1, cx),
+            PreviousDrop => |s, _w, cx| s.next_drop(s.key_deck(), -1, cx),
+            NextDrop => |s, _w, cx| s.next_drop(s.key_deck(), 1, cx),
             ToggleLoop => |s, _w, cx| s.toggle_loop(cx),
             ToggleMetronome => |s, _w, cx| s.toggle_metronome(cx),
-            StartSet => |s, w, cx| if s.two { s.start_set(s.active, None, w, cx) } else { s.set_mode(Mode::LeadIn, cx); s.preview_set(w, cx) },
-            LoadSelected => |s, w, cx| if let Some(id) = s.selected(cx) { s.load(s.next_deck(), id, w, cx) },
+            StartSet => |s, w, cx| if s.two { s.start_set(0, None, w, cx) } else { s.set_mode(Mode::LeadIn, cx); s.preview_set(w, cx) },
+            LoadSelected => |s, w, cx| if let Some(id) = s.selected(cx) { s.load(s.key_deck(), id, w, cx) },
             RemoveSelected => |s, w, cx| if let Some(id) = s.selected(cx) { s.ask_remove(id, w, cx) },
         );
         root.on_action(cx.listener(|s, _: &Undo, w, cx| s.undo(true, w, cx)))
@@ -1395,11 +1547,12 @@ impl Render for Prep {
                 ];
                 let column = v_flex().flex_1().min_h_0();
                 // The second player is upside down, so that the waveforms meet in the middle.
-                if deck == 0 {
+                let column = if deck == 0 {
                     column.children(parts)
                 } else {
                     column.border_t_1().border_color(line).children(parts.into_iter().rev())
-                }
+                };
+                self.takes_tracks(deck, column, cx)
             };
             h_flex()
                 .h(px(530.))
@@ -1421,8 +1574,8 @@ impl Render for Prep {
                 .flex_none()
                 .items_stretch()
                 .child(div().border_r_1().border_color(line).child(self.transport(0, false, cx)))
-                .child(
-                    v_flex()
+                .child({
+                    let player = v_flex()
                         .flex_1()
                         .min_w_0()
                         .child(self.head(0, cx))
@@ -1432,8 +1585,9 @@ impl Render for Prep {
                             self.lead_strip(cx).into_any_element()
                         } else {
                             self.detail(0, cx).into_any_element()
-                        }),
-                )
+                        });
+                    self.takes_tracks(0, player, cx)
+                })
                 .child(self.panel(cx))
         };
         let ready = self.saved.tracks.iter().filter(|t| t.status().is_ready()).count();
@@ -1529,6 +1683,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("m", ToggleMetronome, here),
         KeyBinding::new("s", StartSet, here),
         KeyBinding::new("enter", LoadSelected, here),
+        KeyBinding::new("shift-space", TogglePlayB, here),
+        KeyBinding::new("shift-home", ToRestB, here),
+        KeyBinding::new("shift-s", StartSetB, here),
+        KeyBinding::new("shift-[", PreviousDropB, here),
+        KeyBinding::new("shift-]", NextDropB, here),
+        KeyBinding::new("shift-enter", LoadSelectedB, here),
         KeyBinding::new("cmd-backspace", RemoveSelected, here),
         KeyBinding::new("cmd-z", Undo, here),
         KeyBinding::new("cmd-shift-z", Redo, here),
@@ -1577,6 +1737,7 @@ pub fn init(cx: &mut App) {
             "Track",
             vec![
                 MenuItem::action("Play or Pause", TogglePlay),
+                MenuItem::action("Play or Pause Player B", TogglePlayB),
                 MenuItem::action("Back to the Rest Loop", ToRest),
                 MenuItem::action("Play from Start Set", StartSet),
                 MenuItem::separator(),

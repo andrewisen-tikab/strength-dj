@@ -90,17 +90,38 @@ impl Prep {
         let play = round("play", if playing { "pause" } else { "play" }, go)
             .role(Role::Button)
             .aria_label(if playing { "Pause" } else { "Play" })
-            .tooltip(|w, cx| {
-                tooltip::Tooltip::new("Play or pause").action(&TogglePlay, None).build(w, cx)
+            .tooltip(move |w, cx| {
+                let tip = tooltip::Tooltip::new("Play or pause");
+                if deck == 0 {
+                    tip.action(&TogglePlay, None)
+                } else {
+                    tip.action(&TogglePlayB, None)
+                }
+                .build(w, cx)
             })
             .on_click(cx.listener(move |s, _, w, cx| s.toggle_play(deck, w, cx)))
             .test_support();
         let column = v_flex().w(px(74.)).flex_none().items_center().gap_3().py_3();
         if small {
+            let muted = cx.theme().muted_foreground;
+            let key = div().text_xs().text_color(muted).child(["Space", "⇧ Space"][deck]);
+            let play = v_flex().items_center().gap_1().child(play).child(key);
+            let jump = |id: &'static str, name: IconName, tip: &'static str, bars: i32| {
+                Button::new((id, deck))
+                    .icon(name)
+                    .ghost()
+                    .small()
+                    .disabled(off)
+                    .tooltip(tip)
+                    .on_click(cx.listener(move |s, _, _, cx| s.step(deck, bars, cx)))
+            };
+            let jumps = h_flex()
+                .child(jump("phrase-back", IconName::ChevronLeft, "Back 4 bars", -4))
+                .child(jump("phrase-on", IconName::ChevronRight, "On 4 bars", 4));
             return if deck == 0 {
-                column.child(back).child(play)
+                column.child(back).child(play).child(jumps)
             } else {
-                column.child(play).child(back)
+                column.child(jumps).child(play).child(back)
             };
         }
         column
@@ -118,7 +139,7 @@ impl Prep {
                                     .small()
                                     .disabled(off)
                                     .tooltip_with_action("Back one phrase", &PhraseBack, None)
-                                    .on_click(cx.listener(|s, _, _, cx| s.step(-4, cx))),
+                                    .on_click(cx.listener(|s, _, _, cx| s.step(0, -4, cx))),
                             )
                             .child(
                                 Button::new("bar-on")
@@ -127,7 +148,7 @@ impl Prep {
                                     .small()
                                     .disabled(off)
                                     .tooltip_with_action("On one phrase", &PhraseForward, None)
-                                    .on_click(cx.listener(|s, _, _, cx| s.step(4, cx))),
+                                    .on_click(cx.listener(|s, _, _, cx| s.step(0, 4, cx))),
                             ),
                     )
                     .child(div().text_xs().text_color(cx.theme().muted_foreground).child("4 bars")),
@@ -177,7 +198,7 @@ impl Prep {
             return row.child(div().text_color(muted).child(if self.saved.tracks.is_empty() {
                 "Your songs will play here"
             } else {
-                "Double-click a track below to load it"
+                "Drag a track here"
             }));
         };
         let pos = self.pos(deck);
@@ -1081,6 +1102,51 @@ impl Prep {
                 .w(px(2.))
                 .bg(rgb(crate::wave::PLAYHEAD))
         }))
+    }
+
+    /// Lets a track from the list, or files from the Finder, be dropped on a player.
+    pub(super) fn takes_tracks(
+        &self,
+        deck: usize,
+        player: Div,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let group = SharedString::from(format!("player-{deck}"));
+        let text = if self.two {
+            format!("Load to player {}", DECKS[deck])
+        } else {
+            "Load this track".to_owned()
+        };
+        player
+            .id(("player", deck))
+            .group(group.clone())
+            .relative()
+            .on_drop(cx.listener(move |s, track: &Carried, w, cx| {
+                s.load(deck, track.id, w, cx);
+                w.focus(&s.focus, cx);
+            }))
+            .on_drop(cx.listener(move |s, files: &ExternalPaths, w, cx| {
+                s.drop_files(deck, files.paths(), w, cx);
+                w.focus(&s.focus, cx);
+            }))
+            .child(
+                h_flex()
+                    .absolute()
+                    .inset_0()
+                    .invisible()
+                    // GPUI only looks for drags over elements that take part in hovering, as groups do.
+                    .group("load-here")
+                    .group_drag_over::<Carried>(group.clone(), |e| e.visible())
+                    .group_drag_over::<ExternalPaths>(group, |e| e.visible())
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .border_2()
+                    .border_color(rgb(0x3b82f6))
+                    .bg(rgb(0x0b1530).opacity(0.86))
+                    .child(icon("download").size(px(22.)))
+                    .child(div().text_lg().font_semibold().child(text)),
+            )
     }
 
     // Two players

@@ -70,6 +70,21 @@ pub struct Track {
     /// The user has looked at the suggested beatgrid, or changed it.
     #[serde(default)]
     pub grid_checked: bool,
+    #[serde(default)]
+    pub parts: Parts,
+}
+
+/// Where a track's parts come from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Parts {
+    /// Nobody has looked for parts yet.
+    #[default]
+    New,
+    /// Found in the audio, and not yet checked by the user.
+    Suggested,
+    /// Placed or checked by the user.
+    Checked,
 }
 
 /// Whether a track can go to the Player, and what is missing if not.
@@ -77,6 +92,8 @@ pub struct Track {
 pub enum Status {
     Ready,
     Unmarked,
+    /// All there, but the user has not listened to them.
+    Suggested,
     Unfinished(String),
 }
 
@@ -89,6 +106,7 @@ impl Status {
         match self {
             Self::Ready => "Ready".into(),
             Self::Unmarked => "No parts marked".into(),
+            Self::Suggested => "Check the parts".into(),
             Self::Unfinished(what) => what.clone(),
         }
     }
@@ -137,7 +155,13 @@ impl Track {
         if self.drops.windows(2).any(|w| w[0].order() == w[1].order()) {
             return Status::Unfinished("Two drops start together".into());
         }
-        Status::Ready
+        if self.parts == Parts::Suggested { Status::Suggested } else { Status::Ready }
+    }
+
+    /// Replaces the parts with ones found in the audio.
+    pub fn suggest(&mut self, drops: Vec<Drop>) {
+        self.parts = if drops.is_empty() { Parts::Checked } else { Parts::Suggested };
+        self.drops = drops;
     }
 
     /// Puts a part of a drop somewhere, kept inside the track. Loops are whole phrases.
@@ -247,6 +271,7 @@ pub mod tests {
             drops: vec![Drop { rest: Some((8, 24)), build: Some(40), section: Some((48, 64)) }],
             color: "#2b4a5e".into(),
             grid_checked: false,
+            parts: Parts::Checked,
         }
     }
 
@@ -263,6 +288,23 @@ pub mod tests {
         assert_eq!(t.status().text(), "Drop 2 needs a build-up and drop section");
         t.drops.clear();
         assert_eq!(t.status(), Status::Unmarked);
+    }
+
+    #[test]
+    fn suggested_parts_are_not_ready_until_checked() {
+        let mut t = track();
+        let drops = t.drops.clone();
+        t.suggest(drops);
+        assert_eq!(t.status(), Status::Suggested);
+        t.parts = Parts::Checked;
+        assert_eq!(t.status(), Status::Ready);
+        t.suggest(Vec::new());
+        assert_eq!(t.status(), Status::Unmarked);
+        // Collections saved before parts were suggested have no such field.
+        let mut old = serde_json::to_value(track()).unwrap();
+        old.as_object_mut().unwrap().remove("parts");
+        let old: Track = serde_json::from_value(old).unwrap();
+        assert_eq!((old.parts, old.status()), (Parts::New, Status::Ready));
     }
 
     #[test]

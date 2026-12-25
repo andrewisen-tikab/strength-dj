@@ -5,6 +5,7 @@ mod audio;
 mod decode;
 mod export;
 mod grid;
+mod parts;
 mod store;
 mod track;
 mod wave;
@@ -22,6 +23,7 @@ fn main() {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     match args.first().and_then(|a| a.to_str()) {
         Some("--grid") => return print_grids(&args[1..]),
+        Some("--parts") => return print_parts(&args[1..]),
         Some("--add") => {
             if let Err(error) = add(&args[1..]) {
                 eprintln!("{error:#}");
@@ -86,6 +88,31 @@ fn print_grids(files: &[PathBuf]) {
         let tempos = grid.iter().flat_map(|g| g.tempos());
         let text: Vec<_> = tempos.map(|t| format!("{:.3}={}", t.at, t.bpm)).collect();
         println!("{}\t{}", path.file_name().unwrap_or_default().to_string_lossy(), text.join(" "));
+    }
+}
+
+/// `strength-dj --parts [id …]` prints the parts of tracks in the collection beside what would be
+/// suggested for them, to compare changes to the detection. It changes nothing.
+fn print_parts(ids: &[PathBuf]) {
+    let Ok(saved) = store::Store::open().and_then(|s| s.load()) else { return };
+    let ids: Vec<u32> = ids.iter().filter_map(|i| i.to_str()?.parse().ok()).collect();
+    let wanted = |id: u32| ids.is_empty() || ids.contains(&id);
+    for track in saved.tracks.iter().filter(|t| wanted(t.id)) {
+        let Ok(audio) = decode::decode(&track.path) else { continue };
+        let text = |drops: &[track::Drop]| {
+            let all: Vec<_> = drops
+                .iter()
+                .map(|d| format!("{:?} {:?} {:?}", d.rest, d.build, d.section).replace("Some", ""))
+                .collect();
+            all.join(" | ")
+        };
+        println!(
+            "{} {}\n  saved      {}\n  suggested  {}",
+            track.id,
+            track.title,
+            text(&track.drops),
+            text(&parts::suggest(&audio, &track.grid))
+        );
     }
 }
 
