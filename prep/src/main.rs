@@ -8,6 +8,7 @@ mod export;
 mod follow;
 mod grid;
 mod parts;
+mod search;
 mod store;
 mod track;
 mod wave;
@@ -52,6 +53,21 @@ fn main() {
     gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         Theme::change(ThemeMode::Dark, None, cx);
+        // The greys and blues of rekordbox.
+        Theme::update(cx, |theme| {
+            let c = |hex: u32| Hsla::from(rgb(hex));
+            (theme.background, theme.title_bar) = (c(0x121212), c(0x1c1c1c));
+            (theme.sidebar, theme.border) = (c(0x212121), c(0x303030));
+            (theme.primary, theme.primary_foreground) = (c(0x1a73e8), c(0xffffff));
+            (theme.primary_hover, theme.primary_active) = (c(0x3485ee), c(0x155fc2));
+            (theme.button_primary, theme.button_primary_foreground) = (c(0x1a73e8), c(0xffffff));
+            (theme.button_primary_hover, theme.button_primary_active) = (c(0x3485ee), c(0x155fc2));
+            (theme.table, theme.table_even) = (c(0x121212), c(0x1c1c1c));
+            (theme.table_active, theme.table_active_border) = (c(0x26506f), c(0x26506f));
+            (theme.table_head, theme.table_hover) = (c(0x212121), c(0x2a2a2a));
+            theme.table_head_foreground = c(0xa3a3a3);
+            (theme.radius, theme.radius_lg) = (px(3.), px(6.));
+        });
         // Messages stay clear of the players at the top.
         Theme::global_mut(cx).notification.placement = Anchor::BottomRight;
         app::init(cx);
@@ -124,6 +140,10 @@ fn print_parts(ids: &[PathBuf]) {
             text(&found.drops),
             ends(found.ends)
         );
+        for (name, line) in ["low ", "mid ", "high"].iter().zip(parts::picture(&audio, &track.grid))
+        {
+            println!("  {name} {line}");
+        }
     }
 }
 

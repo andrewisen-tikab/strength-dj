@@ -277,6 +277,7 @@ impl Store {
             parts: Parts::New,
             ends: None,
             genre,
+            looked: 0,
         };
         track.suggest(found);
         Ok(track)

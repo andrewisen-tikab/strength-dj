@@ -10,6 +10,7 @@ use crate::{
     decode::{Audio, decode},
     grid::{BARS_PER_PHRASE, Bars, CROSSFADE, Grid, Plan, bpm_text, plan_lead_in},
     parts::{self, Found},
+    search::search,
     store::{Collection, Store, read_player_library},
     track::{Drop, Ends, Genre, Part, Parts, Track},
     wave::{Levels, picture},
@@ -156,6 +157,7 @@ enum Drag {
     Overview {
         deck: usize,
     },
+    Cross,
     /// Moves a part, from a bar in it that the pointer holds on to.
     Move {
         deck: usize,
@@ -228,7 +230,12 @@ pub struct Prep {
     naming: Option<u32>,
     name: Entity<InputState>,
     press: Entity<SliderState>,
-    cross: Entity<SliderState>,
+    /// The crossfader, from 0 for only player A to 1 for only player B.
+    cross: f32,
+    /// Where it is on screen.
+    fader: Bounds<Pixels>,
+    /// The player that goes at the other one's tempo and with its beats.
+    synced: Option<usize>,
     focus: FocusHandle,
     saving: Option<Task<()>>,
     /// The window's width when the list was last fitted to it.
@@ -255,7 +262,6 @@ impl Prep {
         let bpm = cx.new(|cx| InputState::new(window, cx).min(40.).max(250.).step(0.1));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled playlist"));
         let press = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(0.4));
-        let cross = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(0.5));
         let subs = vec![
             cx.subscribe_in(&table, window, |this, _, event: &TableEvent, window, cx| {
                 if let TableEvent::DoubleClickedRow(row) = event {
@@ -289,22 +295,6 @@ impl Prep {
                 _ => {}
             }),
             cx.subscribe(&press, |_, _, _: &SliderEvent, cx| cx.notify()),
-            cx.subscribe_in(&cross, window, |this, _, event: &SliderEvent, window, cx| {
-                match event {
-                    SliderEvent::Change(value) => {
-                        let near = (value.start() - 0.5).abs() < 0.04;
-                        this.engine.set_cross(if near { 0.5 } else { value.start() });
-                    }
-                    SliderEvent::Release(value) => {
-                        if (value.start() - 0.5).abs() < 0.04 {
-                            this.move_cross(0.5, window, cx);
-                        }
-                        // The arrow keys go back to moving through the track.
-                        window.focus(&this.focus, cx);
-                    }
-                }
-                cx.notify();
-            }),
             cx.on_app_quit(|this, _| {
                 let _ = this.store.save(&this.saved);
                 async {}
@@ -349,7 +339,9 @@ impl Prep {
             naming: None,
             name,
             press,
-            cross,
+            cross: 0.5,
+            fader: Bounds::default(),
+            synced: None,
             focus,
             saving: None,
             fitted: px(0.),
@@ -414,6 +406,12 @@ impl Prep {
         SPANS[if self.two { self.zoom[0] } else { self.zoom[self.mode_index()] }]
     }
 
+    /// The same, in a player's own music. When it goes faster, more of it takes as long, so the beats
+    /// of two players that are in time are also as far apart on screen.
+    fn span_of(&self, deck: usize) -> f64 {
+        self.span() * if self.two { self.decks[deck].view.speed } else { 1. }
+    }
+
     fn make_preview(&mut self, id: u32) {
         if let Some(wave) = self.store.wave(id) {
             self.previews.insert(id, picture(&wave.overview, 40));
@@ -424,14 +422,7 @@ impl Prep {
 
     /// Rebuilds the list of tracks, after a change to them or to what is being looked for.
     fn sync_rows(&mut self, cx: &mut Context<Self>) {
-        let words: Vec<String> = self
-            .search
-            .read(cx)
-            .value()
-            .to_lowercase()
-            .split_whitespace()
-            .map(Into::into)
-            .collect();
+        let query = self.search.read(cx).value();
         let decks = if self.two { 2 } else { 1 };
         let loaded: Vec<Option<u32>> = self.decks.iter().take(decks).map(|d| d.track).collect();
         let playlist = match self.filter {
@@ -443,12 +434,8 @@ impl Prep {
             None => self.saved.tracks.iter().filter(|t| self.filter.takes(t)).collect(),
         };
         let empty = playlist.is_some() && shown.is_empty();
-        let rows = shown
+        let rows = search(shown, |t| format!("{} {}", t.title, t.artist), &query)
             .into_iter()
-            .filter(|t| {
-                let text = format!("{} {}", t.title, t.artist).to_lowercase();
-                words.iter().all(|w| text.contains(w))
-            })
             .map(|t| {
                 Row::new(t, self.previews.get(&t.id).cloned(), self.store.thumb(t.id), &loaded)
             })
@@ -758,9 +745,22 @@ impl Prep {
         cx.notify();
     }
 
-    fn move_cross(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
-        self.engine.set_cross(to);
-        self.cross.update(cx, |slider, cx| slider.set_value(to, window, cx));
+    fn move_cross(&mut self, to: f32, cx: &mut Context<Self>) {
+        // The middle is hard to hit, and the place where both are heard.
+        self.cross = if (to - 0.5).abs() < 0.05 { 0.5 } else { to.clamp(0., 1.) };
+        self.engine.set_cross(self.cross);
+        cx.notify();
+    }
+
+    fn drag_cross(&mut self, y: Pixels, cx: &mut Context<Self>) {
+        let share = (y - self.fader.origin.y) / self.fader.size.height.max(px(1.));
+        self.move_cross(share, cx);
+    }
+
+    /// Makes a player follow the other one, or go back to its own tempo if it already does.
+    fn toggle_sync(&mut self, deck: usize, cx: &mut Context<Self>) {
+        self.synced = if self.synced == Some(deck) { None } else { Some(deck) };
+        self.engine.sync(self.synced);
         cx.notify();
     }
 
@@ -782,7 +782,7 @@ impl Prep {
         let seconds = seconds as f32;
         // Both volumes are the fade's to change, so the crossfader steps out of the way.
         self.engine.center_cross();
-        self.move_cross(0.5, window, cx);
+        self.move_cross(0.5, cx);
         self.engine.cancel_jump(to);
         self.active = to;
         self.seek(to, at, cx);
@@ -795,10 +795,11 @@ impl Prep {
     fn drop_in(&self, deck: usize) -> Option<f64> {
         let d = &self.decks[deck];
         let lead = d.lead?;
-        match d.view.jump_in {
-            Some(left) => Some(left + lead.drop - lead.enter),
-            None => Some((lead.drop - d.view.pos.max(lead.enter)).max(0.)),
-        }
+        let left = match d.view.jump_in {
+            Some(left) => left + lead.drop - lead.enter,
+            None => (lead.drop - d.view.pos.max(lead.enter)).max(0.),
+        };
+        Some(left / d.view.speed)
     }
 
     /// Reads what the players are doing, once for every frame.
@@ -1334,15 +1335,19 @@ impl Prep {
     /// only get an intro and outro.
     fn suggest_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let new = |t: &Track| t.drops.is_empty() && t.parts == Parts::New;
-        let missing = move |t: &Track| new(t) || t.ends.is_none();
+        let again = |t: &Track| {
+            t.parts == Parts::Suggested && t.genre == Genre::Edm && t.looked < parts::VERSION
+        };
+        let missing = move |t: &Track| new(t) || t.ends.is_none() || again(t);
         let waiting: Vec<_> =
             self.saved.tracks.iter().filter(|t| missing(t)).map(|t| (t.clone(), new(t))).collect();
         if waiting.is_empty() {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
-            let mut count = 0;
+            let (mut count, mut more) = (0, 0);
             for (old, new) in waiting {
+                let again = again(&old);
                 let (id, genre, path) = (old.id, old.genre, old.path.clone());
                 let (from, placed) = (old.grid.clone(), old.drops.clone());
                 // Nothing depends on this beatgrid yet, and the genre may be new.
@@ -1352,7 +1357,7 @@ impl Prep {
                         let mono = regrid.then(|| crate::analyse::mono(&audio));
                         let grid = mono.and_then(|m| crate::analyse::detect(&m, genre));
                         let grid = grid.unwrap_or(from);
-                        let found = if new {
+                        let found = if new || again {
                             parts::suggest(genre, &audio, &grid)
                         } else {
                             let ends = parts::ends(&audio, &grid, &placed);
@@ -1377,6 +1382,11 @@ impl Prep {
                         count += usize::from(!found.drops.is_empty());
                         track.grid = grid;
                         track.suggest(found);
+                    } else if again {
+                        if track.ends.is_none() {
+                            track.ends = Some(found.ends);
+                        }
+                        more += usize::from(track.suggest_more(found));
                     } else {
                         track.ends = Some(found.ends);
                     }
@@ -1387,6 +1397,10 @@ impl Prep {
                 }
             }
             let _ = this.update_in(cx, |_, window, cx| {
+                if more > 0 {
+                    let text = format!("Found more drops in {}.", plural(more, "track"));
+                    window.push_notification(Notification::success(text), cx);
+                }
                 if count > 0 {
                     let text = format!(
                         "Suggested parts for {}. Listen to them before you export.",
@@ -1422,7 +1436,7 @@ impl Prep {
     fn time_at(&self, deck: usize, x: Pixels) -> f64 {
         let b = self.decks[deck].bounds[1];
         let share = f64::from((x - b.origin.x) / b.size.width.max(px(1.)));
-        self.pos(deck) + (share - 0.5) * self.span()
+        self.pos(deck) + (share - 0.5) * self.span_of(deck)
     }
 
     fn drag_to(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1439,8 +1453,9 @@ impl Prep {
                 let (deck, pos) = (*deck, *pos);
                 let width = f64::from(f32::from(self.decks[deck].bounds[1].size.width)).max(1.);
                 let moved = f64::from(f32::from(x) - start);
-                self.seek(deck, pos - moved / width * self.span(), cx);
+                self.seek(deck, pos - moved / width * self.span_of(deck), cx);
             }
+            Some(Drag::Cross) => self.drag_cross(event.position.y, cx),
             Some(Drag::Overview { deck }) => {
                 let deck = *deck;
                 self.seek_overview(deck, x, cx);
@@ -1539,11 +1554,13 @@ impl Prep {
     fn set_two(&mut self, two: bool, cx: &mut Context<Self>) {
         self.two = two;
         // One player alone is always heard, wherever the crossfader was left.
-        self.engine.set_cross(if two { self.cross.read(cx).value().start() } else { 0.5 });
+        self.engine.set_cross(if two { self.cross } else { 0.5 });
         if !two {
             // The second player is out of sight, so it must not go on playing.
             self.engine.pause(1);
             self.active = 0;
+            self.synced = None;
+            self.engine.sync(None);
         }
         self.sync_deck(0);
         self.sync_deck(1);
@@ -1727,10 +1744,11 @@ impl Render for Prep {
                 .items_stretch()
                 .child(
                     v_flex()
-                        .justify_between()
+                        .bg(cx.theme().sidebar)
                         .border_r_1()
                         .border_color(line)
                         .child(self.transport(0, true, cx))
+                        .child(self.crossfader(cx))
                         .child(self.transport(1, true, cx)),
                 )
                 .child(v_flex().flex_1().min_w_0().child(deck(0, cx)).child(deck(1, cx)))
@@ -1740,7 +1758,13 @@ impl Render for Prep {
                 .h(px(430.))
                 .flex_none()
                 .items_stretch()
-                .child(div().border_r_1().border_color(line).child(self.transport(0, false, cx)))
+                .child(
+                    div()
+                        .bg(cx.theme().sidebar)
+                        .border_r_1()
+                        .border_color(line)
+                        .child(self.transport(0, false, cx)),
+                )
                 .child({
                     let player = v_flex()
                         .flex_1()

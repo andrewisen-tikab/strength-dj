@@ -46,6 +46,7 @@ import mark from "./logo/mark.png"
 import { arrive, calm, face, iris, reorder, turn, watchExits } from "./motion"
 import { allAudio, audioQuery, downloaded } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
+import { search } from "./search"
 import { load, save } from "./storage"
 import { onSwipe, type Swipe } from "./swipe"
 import { outdated } from "./update"
@@ -78,14 +79,9 @@ const Title = (p: { children: JSX.Element; side?: JSX.Element }) => (
   </div>
 )
 
-/** Whether every word is in the title or artist, in any order. */
-const matches = (t: Track, query: string) => {
-  const text = `${t.title} ${t.artist}`.toLowerCase()
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => text.includes(word))
-}
+/** The tracks whose title and artist are closest to what was typed. */
+const lookUp = (list: readonly Track[], query: string) =>
+  search(list, (t) => `${t.title} ${t.artist}`, query)
 
 /** As 38:05, or 2:16:20 from an hour up. */
 const total = (list: Track[]) => {
@@ -658,7 +654,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   })
   const listed = createMemo(() => {
     const q = within().trim()
-    return q ? sorted().filter((t) => matches(t, q)) : sorted()
+    return q ? lookUp(sorted(), q) : sorted()
   })
   const orderName = (o: SortOrder) => (o === "added" && playlist() ? "Playlist order" : ORDER[o])
   const cover = (id: string) => scroller.querySelector<HTMLElement>(`[data-cover="${id}"]`)
@@ -697,7 +693,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       setWithin(q)
       flush()
     }, [bar])
-  const search = (q: string) => {
+  const searchAll = (q: string) => {
     const change = () => {
       setQuery(q)
       flush()
@@ -709,10 +705,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       arrive(results, 0, 20)
     }
   }
-  const found = createMemo(() => {
-    const q = query().trim()
-    return tracks.filter((t) => matches(t, q))
-  })
+  const found = createMemo(() => lookUp(tracks, query()))
   const artists = [...Map.groupBy(tracks, (t) => t.artist)].toSorted(([a], [b]) =>
     a.localeCompare(b),
   )
@@ -1069,7 +1062,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
             label="Search tracks"
             placeholder="Title or artist"
             value={query()}
-            set={search}
+            set={searchAll}
             class="my-3"
           />
           <div class="relative">
@@ -1084,7 +1077,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                         <button
                           type="button"
                           class="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white"
-                          onClick={() => search(a)}
+                          onClick={() => searchAll(a)}
                         >
                           <img
                             src={own.at(-1)?.thumb}
@@ -1108,9 +1101,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                 <Tracks
                   list={found()}
                   none={
-                    <Nothing query={query()}>
-                      Check the spelling, or search for part of the title.
-                    </Nothing>
+                    <Nothing query={query()}>Try fewer words, or only part of the title.</Nothing>
                   }
                 />
               </Show>

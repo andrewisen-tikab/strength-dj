@@ -1,7 +1,7 @@
 //! A track in the collection, with the parts the user has marked on it.
 use crate::{
     grid::{BARS_PER_PHRASE, Bars, Grid, entry},
-    parts::Found,
+    parts::{Found, VERSION},
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -153,6 +153,9 @@ pub struct Track {
     /// Tracks from before there were genres are all EDM.
     #[serde(default)]
     pub genre: Genre,
+    /// Which `parts::VERSION` has looked for its parts.
+    #[serde(default)]
+    pub looked: u32,
 }
 
 /// Where a track's parts come from.
@@ -255,6 +258,29 @@ impl Track {
         self.ends = Some(ends);
         self.parts = if drops.is_empty() { Parts::Checked } else { Parts::Suggested };
         self.drops = drops;
+        self.looked = VERSION;
+    }
+
+    /// Adds the drops that were missed when the track was looked at before. The ones it has stay as
+    /// they are, since the user may have moved them. Says whether there were any.
+    pub fn suggest_more(&mut self, Found { drops, ends }: Found) -> bool {
+        self.looked = VERSION;
+        let free = |new: &Drop| {
+            let Some((from, to)) = new.section else { return false };
+            self.drops.iter().filter_map(|d| d.section).all(|(a, z)| to <= a || z <= from)
+        };
+        let more: Vec<Drop> = drops.into_iter().filter(free).collect();
+        if more.is_empty() {
+            return false;
+        }
+        self.drops.extend(more);
+        self.sort_drops(0);
+        // What was taken for the outro may turn out to have a drop in it.
+        let last = self.drops.iter().filter_map(|d| d.section).map(|s| s.1).max();
+        if let Some(own) = self.ends.as_mut().filter(|e| e.outro < last) {
+            own.outro = ends.outro.filter(|o| Some(*o) >= last);
+        }
+        true
     }
 
     /// Parts suggested for the old genre mean nothing in the new one, so they go, and can be looked
@@ -405,6 +431,7 @@ pub mod tests {
             parts: Parts::Checked,
             ends: Some(Ends { intro: Some(8), outro: Some(80) }),
             genre: Genre::Edm,
+            looked: 0,
         }
     }
 
@@ -438,6 +465,30 @@ pub mod tests {
         old.as_object_mut().unwrap().remove("parts");
         let old: Track = serde_json::from_value(old).unwrap();
         assert_eq!((old.parts, old.status()), (Parts::New, Status::Ready));
+    }
+
+    #[test]
+    fn missed_drops_are_added_beside_the_ones_there_are() {
+        let mut t = track();
+        t.duration = 400.;
+        t.drops[0].build = Some(39);
+        let own = t.drops[0];
+        let ends = t.ends.unwrap();
+        let drop = |from: i32| Drop {
+            rest: Some((from - 16, from - 8)),
+            build: Some(from - 8),
+            section: Some((from, from + 16)),
+        };
+        // The same drop found again, a little off, is not a new one.
+        let found = |drops: &[Drop]| Found {
+            drops: drops.to_vec(),
+            ends: Ends { outro: Some(112), ..ends },
+        };
+        assert!(!t.suggest_more(found(&[drop(50)])));
+        assert_eq!((t.drops.as_slice(), t.ends), ([own].as_slice(), Some(ends)));
+        assert!(t.suggest_more(found(&[drop(50), drop(88)])));
+        assert_eq!(t.drops, [own, drop(88)]);
+        assert_eq!(t.ends, Some(Ends { outro: Some(112), ..ends }));
     }
 
     #[test]

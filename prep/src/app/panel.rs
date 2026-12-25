@@ -28,6 +28,7 @@ impl Prep {
             .flex_none()
             .h_full()
             .p_3()
+            .bg(cx.theme().sidebar)
             .overflow_y_scroll()
             .border_l_1()
             .border_color(cx.theme().border)
@@ -385,16 +386,6 @@ impl Prep {
         cx.notify();
     }
 
-    /// The letter at each end of the crossfader, which moves it all the way there.
-    fn cross_end(&self, deck: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        Button::new(("cross", deck))
-            .label(DECKS[deck])
-            .ghost()
-            .xsmall()
-            .tooltip(format!("Only player {}", DECKS[deck]))
-            .on_click(cx.listener(move |s, _, w, cx| s.move_cross(deck as f32, w, cx)))
-    }
-
     /// Both players' parts, with the button that goes from one to the other between them.
     pub(super) fn two_panel(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
@@ -432,6 +423,7 @@ impl Prep {
             .h_full()
             .p_3()
             .gap_3()
+            .bg(cx.theme().sidebar)
             .border_l_1()
             .border_color(cx.theme().border)
             .child(a)
@@ -439,29 +431,6 @@ impl Prep {
                 v_flex()
                     .gap_2()
                     .child(Button::new("switch").icon(icon("arrow-left-right")).label(format!("Switch to {}", DECKS[to])).primary().small().w_full().disabled(!ready).on_click(cx.listener(move |s, _, w, cx| s.switch_to(to, w, cx))))
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .child(self.cross_end(0, cx))
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex_1()
-                                    .child(
-                                        // The slider's own track fills up from the left, as if A were nothing.
-                                        h_flex().absolute().inset_0().justify_center().child(
-                                            div().absolute().left_0().right_0().h(px(4.)).rounded_full().bg(white().opacity(0.22)),
-                                        ).child(div().w(px(2.)).h(px(12.)).rounded_full().bg(white().opacity(0.4))),
-                                    )
-                                    .child(
-                                        Slider::new(&self.cross)
-                                            .bg(gpui_kit::transparent_black())
-                                            .text_color(white())
-                                            .accessibility_label("Crossfader between player A and B"),
-                                    ),
-                            )
-                            .child(self.cross_end(1, cx)),
-                    )
                     .child(h_flex().gap_2().children([0, 1].map(|d| {
                         h_flex()
                             .flex_1()

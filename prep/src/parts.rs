@@ -14,6 +14,9 @@ use crate::{
     track::{Drop, Ends, Genre},
 };
 
+/// Goes up when more can be found, so that tracks nobody has checked yet are looked at again.
+pub const VERSION: u32 = 1;
+
 /// How loud the low, middle and high sounds are in a bar, where 1 is a loud bar of this track.
 type Bar = [f64; 3];
 
@@ -73,6 +76,17 @@ pub fn suggest(genre: Genre, audio: &Audio, grid: &Grid) -> Found {
     let ends = ends_of(&bars, &drops, false);
     leave_intro(&bars, &changes, &mut drops, ends.intro);
     Found { drops, ends }
+}
+
+/// How loud every bar is, as a line of tenths for the low, middle and high sounds, to see what the
+/// parts were found from.
+pub fn picture(audio: &Audio, grid: &Grid) -> [String; 3] {
+    let bars = measure(&mono(audio), audio.seconds(), grid).0;
+    [0, 1, 2].map(|band| {
+        let tenth = |bar: &Bar| char::from_digit((bar[band] * 9.).min(9.) as u32, 10);
+        let line: Vec<char> = bars.iter().filter_map(tenth).collect();
+        line.chunks(8).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(" ")
+    })
 }
 
 /// Finds the intro and outro of a track whose drops are already placed.
@@ -215,9 +229,16 @@ fn find(bars: &[Bar]) -> Vec<usize> {
     for at in APART..(bars.len() + 1).saturating_sub(AROUND) {
         let (before, after) = (&bars[at - AROUND..at], &bars[at..at + AROUND]);
         let bass = mean(after, 0);
+        let quiet = mean(before, 0);
+        let last = mean(&before[AROUND - 4..], 0);
+        // The bass has been away for a while,
+        let away = quiet < 0.62 * bass && last < 0.6 * bass;
+        // or for only a phrase between two halves of the song,
+        let short_break = quiet < 0.78 * bass && last < 0.45 * bass;
+        // or it plays right up to a bar of silence and then comes in harder.
+        let stop = quiet < 0.8 * bass && bars[at - 1][0] < 0.2 * bass && bars[at - 2][0] > 0.4;
         let rises = bass > 0.6
-            && mean(before, 0) < 0.62 * bass
-            && mean(&before[AROUND - 4..], 0) < 0.6 * bass
+            && (away || short_break || stop)
             && bars[at - 1][0] < 0.6 * bass
             && bars[at][0] > 0.7 * bass;
         // A beat for mixing in or out has bass too, but little else.
@@ -351,6 +372,22 @@ mod tests {
             section: Some(section),
         };
         assert_eq!(drops, [drop((8, 24), 24, (32, 48)), drop((48, 64), 64, (72, 88))]);
+    }
+
+    #[test]
+    fn finds_a_drop_after_a_short_break_or_a_stop() {
+        let start = [(16, 0.2, 0.6, 0.6), (8, 0., 0.8, 0.9), (16, 1., 0.8, 0.8)];
+        let sections = |rest: &[(usize, f64, f64, f64)]| {
+            let drops = from_bars(&song(&[start.as_slice(), rest].concat()), &[]);
+            drops.into_iter().filter_map(|d| d.section).map(|s| s.0).collect::<Vec<_>>()
+        };
+        assert_eq!(sections(&[(4, 0.3, 0.7, 0.7), (16, 1., 0.8, 0.8)]), [24, 44]);
+        assert_eq!(
+            sections(&[(3, 0.7, 0.9, 0.9), (1, 0., 0.9, 0.9), (16, 1., 0.8, 0.8)]),
+            [24, 44]
+        );
+        // A bar without bass in the middle of a drop is only a fill.
+        assert_eq!(sections(&[(3, 1., 0.8, 0.8), (1, 0., 0.8, 0.8), (16, 1., 0.8, 0.8)]), [24]);
     }
 
     #[test]

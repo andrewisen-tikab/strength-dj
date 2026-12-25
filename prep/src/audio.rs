@@ -21,7 +21,14 @@ struct Jump {
     to: f64,
 }
 
-#[derive(Default)]
+/// Where some sound that is fading out is, and how much of the fade is left, in seconds.
+#[derive(Clone, Copy, Debug)]
+struct Tail {
+    pos: f64,
+    left: f64,
+    whole: f64,
+}
+
 struct Deck {
     audio: Option<Arc<Audio>>,
     grid: Option<Grid>,
@@ -30,8 +37,13 @@ struct Deck {
     playing: bool,
     loops: [Option<Span>; 2],
     jump: Option<Jump>,
+    /// How fast it goes through the track, where 1 is its own tempo.
+    speed: f64,
+    /// How far the sound is ahead of `pos`, in seconds. At another tempo the sound still plays at its
+    /// own pitch, so it drifts, and now and then skips or repeats a little to catch up.
+    lag: f64,
     /// What played before a jump, fading out so that it does not click.
-    tail: Option<(f64, f64)>,
+    tail: Option<Tail>,
     gain: f32,
     /// Where the volume is going, and how much it changes a second.
     fade: (f32, f32),
@@ -52,6 +64,34 @@ const RECOVER: f32 = 1.5;
 
 /// Seconds the sound before and after a jump overlap.
 const SEAM: f64 = 0.006;
+/// How far the sound may drift from the beat at another tempo, in seconds.
+const DRIFT: f64 = 0.015;
+/// Seconds the sound overlaps when it catches up.
+const MELD: f64 = 0.01;
+/// Samples between looking at how a synced deck is keeping up.
+const LOOK: usize = 256;
+/// A synced deck that is further off than this jumps into place, in seconds.
+const FAR: f64 = 0.02;
+
+impl Default for Deck {
+    fn default() -> Self {
+        Self {
+            audio: None,
+            grid: None,
+            pos: 0.,
+            playing: false,
+            loops: [None; 2],
+            jump: None,
+            speed: 1.,
+            lag: 0.,
+            tail: None,
+            gain: 0.,
+            fade: (0., 0.),
+            stop_when_silent: false,
+            beat: 0,
+        }
+    }
+}
 
 impl Deck {
     fn sample(audio: &Audio, pos: f64) -> [f32; 2] {
@@ -77,14 +117,14 @@ impl Deck {
         let Some(audio) = self.audio.as_ref().filter(|_| self.playing) else {
             return ([0.; 2], None);
         };
-        let mut out = Self::sample(audio, self.pos);
-        if let Some((pos, left)) = self.tail {
+        let mut out = Self::sample(audio, self.pos + self.lag);
+        if let Some(Tail { pos, left, whole }) = self.tail {
             let old = Self::sample(audio, pos);
-            let share = (left / SEAM) as f32;
+            let share = (left / whole) as f32;
             for k in 0..2 {
                 out[k] = out[k] * (1. - share) + old[k] * share;
             }
-            self.tail = (left > step).then_some((pos + step, left - step));
+            self.tail = (left > step).then_some(Tail { pos: pos + step, left: left - step, whole });
         }
         let (to, speed) = self.fade;
         let most = speed * step as f32;
@@ -104,10 +144,13 @@ impl Deck {
         }
 
         let was = self.pos;
-        self.pos += step;
+        let sound = was + self.lag + step;
+        let moved = step * self.speed;
+        self.pos += moved;
+        self.lag += step - moved;
         let mut jumped = false;
         if let Some(jump) = &mut self.jump {
-            jump.left -= step;
+            jump.left -= moved;
             if jump.left <= 0. {
                 self.pos = jump.to - jump.left;
                 self.jump = None;
@@ -124,14 +167,86 @@ impl Deck {
             }
         }
         if jumped {
-            self.tail = Some((was + step, SEAM));
+            self.tail = Some(Tail { pos: sound, left: SEAM, whole: SEAM });
             self.beat = i64::MIN;
+        } else if self.tail.is_none()
+            && (self.lag.abs() > DRIFT || self.speed == 1. && self.lag != 0.)
+        {
+            let lag = if self.speed == 1. { 0. } else { Self::alike(audio, self.pos, self.lag) };
+            self.tail = Some(Tail { pos: self.pos + self.lag, left: MELD, whole: MELD });
+            self.lag = lag;
         }
         if self.pos >= audio.seconds() || (self.stop_when_silent && self.gain == 0.) {
             self.playing = false;
             self.jump = None;
         }
         (out, beat)
+    }
+
+    /// Where the sound is most like it is now, on the other side of the beat it has drifted from.
+    fn alike(audio: &Audio, pos: f64, lag: f64) -> f64 {
+        let index = |sec: f64| (sec * f64::from(RATE)).round() as i64;
+        let at = |i: i64| {
+            let frame = usize::try_from(i).ok().and_then(|i| audio.frames.get(i));
+            frame.map_or(0, |f| i64::from(f[0]) + i64::from(f[1]))
+        };
+        let (now, length) = (index(pos + lag), index(MELD));
+        let (far, near) = (index(-DRIFT * lag.signum()), index(0.2 * DRIFT * lag.signum()));
+        let beat = index(pos);
+        (far.min(near)..=far.max(near))
+            .step_by(2)
+            .min_by_key(|by| {
+                let apart = |i: i64| (at(now + i) - at(beat + by + i)).abs();
+                (0..length).step_by(4).map(apart).sum::<i64>()
+            })
+            .map_or(0., |by| by as f64 / f64::from(RATE))
+    }
+
+    /// Beats a second, and how many beats into the track it is.
+    fn beats(&self) -> Option<(f64, f64)> {
+        let grid = self.grid.as_ref().filter(|_| self.audio.is_some())?;
+        let rate = grid.tempo_at(self.pos).bpm / 60.;
+        Some((rate, grid.bar_of(self.pos) * f64::from(BEATS_PER_BAR)))
+    }
+
+    /// Moves a little without being heard to, and stays in a loop it is in.
+    fn shift(&mut self, by: f64) {
+        self.tail = Some(Tail { pos: self.pos + self.lag, left: SEAM, whole: SEAM });
+        let inside = self.loops.into_iter().flatten().find(|(a, z)| (*a..*z).contains(&self.pos));
+        self.pos = match inside.filter(|_| self.jump.is_none()) {
+            Some((a, z)) => a + (self.pos + by - a).rem_euclid(z - a),
+            None => (self.pos + by).max(0.),
+        };
+        if let Some(jump) = &mut self.jump {
+            jump.left -= by;
+        }
+    }
+
+    /// Goes at the other deck's tempo, and with its beats when both are playing.
+    fn follow(&mut self, other: &Self) {
+        let Some(((rate, beat), (other_rate, other_beat))) = self.beats().zip(other.beats()) else {
+            self.speed = 1.;
+            return;
+        };
+        let mut speed = other_rate * other.speed / rate;
+        // Twice or half the tempo has the same beat, and is closer to how the track should sound.
+        let mut times = 1.;
+        while speed > std::f64::consts::SQRT_2 {
+            (speed, times) = (speed / 2., times / 2.);
+        }
+        while speed < std::f64::consts::FRAC_1_SQRT_2 {
+            (speed, times) = (speed * 2., times * 2.);
+        }
+        if self.playing && other.playing {
+            let off = other_beat * times - beat;
+            let late = (off - off.round()) / rate;
+            if late.abs() > FAR {
+                self.shift(late);
+            } else {
+                speed *= 1. + (late * 4.).clamp(-0.04, 0.04);
+            }
+        }
+        self.speed = speed;
     }
 }
 
@@ -149,6 +264,8 @@ struct Mixer {
     /// How much is taken off so that two loud tracks together do not distort.
     limit: f32,
     metronome: bool,
+    /// The deck that goes at the other one's tempo.
+    synced: Option<usize>,
     click: Option<Click>,
     /// Where each deck was at the start of the last piece of sound, and when that is heard.
     heard: Option<([f64; 2], Instant)>,
@@ -164,6 +281,7 @@ impl Default for Mixer {
             levels: sides(0.5),
             limit: 0.,
             metronome: false,
+            synced: None,
             click: None,
             heard: None,
             silent: false,
@@ -173,9 +291,21 @@ impl Default for Mixer {
 }
 
 impl Mixer {
+    fn keep_up(&mut self) {
+        let [a, b] = &mut self.decks;
+        match self.synced {
+            Some(0) => a.follow(b),
+            Some(_) => b.follow(a),
+            None => {}
+        }
+    }
+
     fn render(&mut self, out: &mut [f32], channels: usize, rate: f64) {
         let step = 1. / rate;
-        for frame in out.chunks_mut(channels) {
+        for (i, frame) in out.chunks_mut(channels).enumerate() {
+            if i % LOOK == 0 {
+                self.keep_up();
+            }
             let mut sum = [0f32; 2];
             for (i, deck) in self.decks.iter_mut().enumerate() {
                 let (sound, beat) = deck.next(step);
@@ -216,7 +346,7 @@ impl Mixer {
 }
 
 /// What a deck is doing right now, as heard.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub pos: f64,
     pub playing: bool,
@@ -224,6 +354,14 @@ pub struct View {
     pub jump_in: Option<f64>,
     /// How loud it is, with the crossfader and any fade.
     pub level: f32,
+    /// How fast it goes, where 1 is the track's own tempo.
+    pub speed: f64,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self { pos: 0., playing: false, jump_in: None, level: 0., speed: 1. }
+    }
 }
 
 pub struct Engine {
@@ -322,6 +460,18 @@ impl Engine {
         self.deck(deck, |d| d.loops = loops);
     }
 
+    /// Makes a deck follow the other one's tempo and beats, or neither. The other goes at its own.
+    pub fn sync(&self, deck: Option<usize>) {
+        let mut mixer = self.lock();
+        mixer.synced = deck;
+        for (i, d) in mixer.decks.iter_mut().enumerate() {
+            if deck != Some(i) {
+                d.speed = 1.;
+            }
+        }
+        mixer.keep_up();
+    }
+
     pub fn set_metronome(&self, on: bool) {
         self.lock().metronome = on;
     }
@@ -346,8 +496,9 @@ impl Engine {
         self.deck(deck, |d| {
             d.jump = None;
             if d.playing {
-                d.tail = Some((d.pos, SEAM));
+                d.tail = Some(Tail { pos: d.pos + d.lag, left: SEAM, whole: SEAM });
             }
+            d.lag = 0.;
             d.pos = pos.max(0.);
             d.beat = i64::MIN;
         });
@@ -395,13 +546,19 @@ impl Engine {
         let mixer = self.lock();
         let d = &mixer.decks[deck];
         let level = d.gain * mixer.levels[deck];
-        let mut view =
-            View { pos: d.pos, playing: d.playing, jump_in: d.jump.map(|j| j.left), level };
+        let mut view = View {
+            pos: d.pos,
+            playing: d.playing,
+            jump_in: d.jump.map(|j| j.left),
+            level,
+            speed: d.speed,
+        };
         // What is heard now is a little behind what has been handed to the speakers.
         if let Some((from, at)) = mixer.heard.filter(|_| d.playing) {
             let now = Instant::now();
             let ahead = now.saturating_duration_since(at).as_secs_f64().min(0.2);
             let behind = at.saturating_duration_since(now).as_secs_f64();
+            let (ahead, behind) = (ahead * d.speed, behind * d.speed);
             let mut pos = from[deck] + ahead - behind;
             let wrapped = d.loops.into_iter().flatten().find(|(a, z)| {
                 d.jump.is_none() && (*a..*z).contains(&d.pos) && (from[deck] >= *a - 1e-9)
@@ -508,6 +665,60 @@ mod tests {
         // A fade starts from what is heard, whatever the crossfader was at.
         engine.center_cross();
         assert_eq!([0, 1].map(|d| engine.view(d).level), [0.5, 1.]);
+    }
+
+    #[test]
+    fn a_synced_deck_keeps_the_beat_and_its_pitch() {
+        // A tone, which would have more or fewer waves a second if it was only played faster.
+        let hz = 440.;
+        let tone = |i: usize| (i as f64 / f64::from(RATE) * hz * std::f64::consts::TAU).sin();
+        let frames = (0..60 * RATE as usize).map(|i| [(tone(i) * 9000.) as i16; 2]).collect();
+        let tone = Arc::new(Audio { frames });
+        // The last is so fast that the synced one goes at half its beats.
+        for bpm in [120., 128., 110., 200.] {
+            let engine = engine(60, 3.1);
+            engine.load(0, Some(ramp(60)), Grid::steady(bpm, 0.), 3.1);
+            engine.load(1, Some(tone.clone()), Grid::steady(120., 0.2), 7.);
+            engine.set_cross(1.);
+            engine.sync(Some(1));
+            engine.lock().decks.iter_mut().for_each(|d| d.playing = true);
+            run(&engine, 1., 44_100.);
+            let from = engine.lock().decks[1].pos;
+            let out = run(&engine, 10., 44_100.);
+            let speed = if bpm == 200. { 100. / 120. } else { bpm / 120. };
+            let mixer = engine.lock();
+            let went = mixer.decks[1].pos - from;
+            assert!((went - 10. * speed).abs() < 0.01, "{bpm}: went {went}");
+            let [a, b] = mixer.decks.each_ref().map(|d| d.beats().unwrap().1);
+            let off = if bpm == 200. { a / 2. - b } else { a - b };
+            assert!((off - off.round()).abs() < 0.005, "{bpm}: {a} and {b}");
+            assert!(mixer.decks[1].lag.abs() <= DRIFT + 0.001);
+            let waves = out.windows(2).filter(|w| w[0] <= 0. && w[1] > 0.).count() as f64;
+            assert!((waves / 10. - hz).abs() < 4., "{bpm}: {} waves a second", waves / 10.);
+            // It never gets quiet, as it would if the pieces did not fit together.
+            let loud = |part: &[f32]| part.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let least = out.chunks(441).map(loud).fold(f32::MAX, f32::min);
+            assert!(least > 0.9 * loud(&out), "{bpm}: {least} of {}", loud(&out));
+        }
+    }
+
+    #[test]
+    fn a_synced_deck_stays_in_its_loop_and_goes_back_to_its_own_tempo() {
+        let engine = engine(60, 1.);
+        engine.load(1, Some(ramp(60)), Grid::steady(130., 0.), 9.);
+        let bar = 240. / 130.;
+        engine.set_loops(1, [Some((4. * bar, 8. * bar)), None]);
+        engine.sync(Some(1));
+        engine.lock().decks.iter_mut().for_each(|d| d.playing = true);
+        for _ in 0..200 {
+            run(&engine, 0.2, 48_000.);
+            let view = engine.view(1);
+            assert!((4. * bar..8. * bar).contains(&view.pos), "{}", view.pos);
+            assert!((view.speed - 120. / 130.).abs() < 0.05);
+        }
+        engine.sync(None);
+        run(&engine, 0.1, 48_000.);
+        assert_eq!((engine.view(1).speed, engine.lock().decks[1].lag), (1., 0.));
     }
 
     #[test]

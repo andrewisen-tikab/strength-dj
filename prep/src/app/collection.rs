@@ -449,6 +449,7 @@ impl Prep {
             .flex_none()
             .p_2()
             .gap_0p5()
+            .bg(cx.theme().sidebar)
             .border_r_1()
             .border_color(cx.theme().border)
             .children(items.into_iter().enumerate().map(|(i, (filter, name, picture, count))| {
@@ -464,8 +465,8 @@ impl Prep {
                     .cursor_pointer()
                     .text_sm()
                     .font_medium()
-                    .when(on, |e| e.bg(cx.theme().secondary))
-                    .hover(|e| e.bg(cx.theme().secondary))
+                    .when(on, |e| e.bg(cx.theme().table_active))
+                    .when(!on, |e| e.hover(|e| e.bg(cx.theme().secondary)))
                     .on_click(cx.listener(move |s, _, _, cx| {
                         s.filter = filter;
                         s.sync_rows(cx);
@@ -543,7 +544,7 @@ impl Prep {
             div()
                 .flex_1()
                 .min_h_0()
-                .child(DataTable::new(&self.table).bordered(false))
+                .child(DataTable::new(&self.table).bordered(false).stripe(true))
                 .into_any_element()
         };
         h_flex()

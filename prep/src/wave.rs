@@ -9,8 +9,18 @@ use gpui_kit::*;
 use image::{Frame, Rgba, RgbaImage};
 use std::sync::Arc;
 
-/// Low, middle and high sounds, each drawn over the last.
-const TONES: [u32; 3] = [0x4f4f4f, 0xa3a3a3, 0xfafafa];
+/// Low, middle and high sounds, in the colours that DJs know from rekordbox.
+const LOW: u32 = 0x0a5ae6;
+const MIDDLE: u32 = 0xf7a92f;
+const HIGH: u32 = 0xfff4e0;
+/// The middle sounds where the low ones are behind them.
+const BOTH: u32 = 0xb4680c;
+/// How tall the middle and high sounds are beside the low ones, or they would hide them.
+const TALL: [f32; 3] = [1., 0.78, 0.25];
+/// How much of a whole track's picture each of them can take.
+const STACK: [f32; 3] = [0.56, 0.28, 0.16];
+/// The marks at the ends of a bar line.
+const DOWNBEAT: u32 = 0xf02020;
 pub const PLAYHEAD: u32 = 0xef4444;
 pub const INK: u32 = 0x0a0a0a;
 
@@ -52,8 +62,18 @@ pub enum Lines {
     Beats,
 }
 
+/// Which way the waveform goes from its middle.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Shape {
+    Whole,
+    /// Only one half, so that the waveforms of two players can meet.
+    Up,
+    Down,
+}
+
 /// A stretch of the track to draw, and what to draw on it.
 pub struct Scene {
+    pub shape: Shape,
     pub levels: Option<Arc<Levels>>,
     pub grid: Grid,
     pub duration: f64,
@@ -90,13 +110,28 @@ impl Scene {
                     quad(window, area(snap(x0), 0., snap(x1), h), color);
                 }
             }
-            self.paint_lines(
-                w,
-                |window, x, wide, alpha| {
-                    quad(window, area(snap(x), 0., snap(x) + wide, h), white().opacity(alpha));
-                },
-                window,
-            );
+            let lines = |window: &mut Window| {
+                self.paint_lines(
+                    w,
+                    |window, x, alpha, mark| {
+                        let x = snap(x);
+                        quad(window, area(x, 0., x + 1., h), white().opacity(alpha));
+                        let Some(mark) = mark else { return };
+                        if self.shape != Shape::Down {
+                            quad(window, area(x - 2., 0., x + 3., 4.), mark);
+                        }
+                        if self.shape != Shape::Up {
+                            quad(window, area(x - 2., h - 4., x + 3., 4.), mark);
+                        }
+                    },
+                    window,
+                );
+            };
+            // The grid has to be seen on top of the sound to be put right.
+            let on_top = self.lines == Lines::Beats;
+            if !on_top {
+                lines(window);
+            }
             if let Some(levels) = &self.levels {
                 let per_px = (self.to - self.from) * DETAIL / f64::from(w);
                 let level = (per_px.log2().floor().max(0.) as usize).min(levels.0.len() - 1);
@@ -104,24 +139,45 @@ impl Scene {
                 let each = f64::from(1 << level) / DETAIL;
                 let first = (self.from / each).floor().max(0.) as usize;
                 let last = ((self.to / each).ceil().max(0.) as usize).min(columns.len());
-                for (k, tone) in TONES.iter().enumerate() {
-                    let color: Hsla = rgb(*tone).into();
-                    for (i, column) in columns.iter().enumerate().take(last).skip(first) {
-                        let tall = f32::from(column[k]) / 255. * h * 0.94;
-                        if tall < 0.5 && k > 0 {
-                            continue;
-                        }
-                        let (x0, x1) =
-                            (snap(x_of(i as f64 * each)), snap(x_of((i + 1) as f64 * each)));
-                        let tall = tall.max(1.);
-                        quad(window, area(x0, (h - tall) / 2., x1, tall), color);
+                let [low, middle, high, both] =
+                    [LOW, MIDDLE, HIGH, BOTH].map(|c| Hsla::from(rgb(c)));
+                for (i, column) in columns.iter().enumerate().take(last).skip(first) {
+                    let (x0, x1) = (snap(x_of(i as f64 * each)), snap(x_of((i + 1) as f64 * each)));
+                    let bar = |window: &mut Window, tall: f32, color: Hsla| {
+                        let y = match self.shape {
+                            Shape::Whole => (h - tall) / 2.,
+                            Shape::Up => h - tall,
+                            Shape::Down => 0.,
+                        };
+                        quad(window, area(x0, y, x1, tall), color);
+                    };
+                    let [l, m, t] =
+                        std::array::from_fn(|k| f32::from(column[k]) / 255. * TALL[k] * h * 0.94);
+                    // From the tallest to the shortest, so that nothing is hidden.
+                    if m > l {
+                        bar(window, m, middle);
+                    }
+                    if l > m || m < 1. {
+                        bar(window, l.max(1.), low);
+                    }
+                    bar(window, l.min(m), both);
+                    if t >= 0.5 {
+                        bar(window, t, high);
                     }
                 }
+            }
+            if on_top {
+                lines(window);
             }
         });
     }
 
-    fn paint_lines(&self, w: f32, line: impl Fn(&mut Window, f32, f32, f32), window: &mut Window) {
+    fn paint_lines(
+        &self,
+        w: f32,
+        line: impl Fn(&mut Window, f32, f32, Option<Hsla>),
+        window: &mut Window,
+    ) {
         if self.lines == Lines::None {
             return;
         }
@@ -138,38 +194,39 @@ impl Scene {
             let at = self.grid.bar(bar);
             let strong = self.lines == Lines::Beats;
             let alpha = if strong {
-                if phrase { 0.85 } else { 0.6 }
+                if phrase { 0.95 } else { 0.7 }
             } else if phrase {
                 0.3
             } else {
                 0.16
             };
-            line(window, x_of(at), 1., alpha);
+            line(window, x_of(at), alpha, strong.then(|| rgb(DOWNBEAT).into()));
             if strong && bar_px > 40. {
                 for beat in 1..BEATS_PER_BAR {
                     let at =
                         self.grid.at(f64::from(bar) + f64::from(beat) / f64::from(BEATS_PER_BAR));
-                    line(window, x_of(at), 1., 0.24);
+                    line(window, x_of(at), 0.28, Some(white().opacity(0.45)));
                 }
             }
         }
     }
 }
 
-/// A whole track as a picture, which is much cheaper to show than to paint.
+/// A whole track as a picture, which is much cheaper to show than to paint. The sounds are stacked
+/// from the bottom, with the low ones first.
 pub fn picture(overview: &[[u8; 3]], height: u32) -> Arc<RenderImage> {
     let mut picture = RgbaImage::new(OVERVIEW as u32, height);
-    let middle = (f64::from(height) - 1.) / 2.;
     for (x, column) in overview.iter().enumerate().take(OVERVIEW) {
-        for (k, tone) in TONES.iter().enumerate() {
-            let half = (f64::from(column[k]) / 255. * middle).max(if k == 0 { 0.5 } else { -1. });
-            for y in 0..height {
-                if (f64::from(y) - middle).abs() <= half {
-                    // Blue first, which is the order the window wants.
-                    let [_, r, g, b] = tone.to_be_bytes();
-                    picture.put_pixel(x as u32, y, Rgba([b, g, r, 255]));
-                }
+        let mut from = 0.;
+        for ((loud, share), tone) in column.iter().zip(STACK).zip([LOW, MIDDLE, HIGH]) {
+            let least = if from == 0. { 1. } else { 0. };
+            let to = from + (f32::from(*loud) / 255. * share * height as f32).max(least);
+            for y in from.round() as u32..(to.round() as u32).min(height) {
+                // Blue first, which is the order the window wants.
+                let [_, r, g, b] = tone.to_be_bytes();
+                picture.put_pixel(x as u32, height - 1 - y, Rgba([b, g, r, 255]));
             }
+            from = to;
         }
     }
     Arc::new(RenderImage::new(vec![Frame::new(picture)]))

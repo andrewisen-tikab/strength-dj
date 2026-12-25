@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     grid::BEATS_PER_BAR,
     track::clock,
-    wave::{INK, Lines, Scene, part_color},
+    wave::{INK, Lines, Scene, Shape, part_color},
 };
 use gpui_kit::{
     black,
@@ -18,7 +18,8 @@ use gpui_kit::{
     white,
 };
 
-pub const GREEN: u32 = 0x4ade80;
+pub const GREEN: u32 = 0x35c25a;
+const CUE: u32 = 0xffa52b;
 
 pub fn icon(name: &str) -> Icon {
     Icon::empty().path(format!("icons/{name}.svg"))
@@ -47,6 +48,19 @@ fn badge(text: &'static str) -> Div {
         .child(text)
 }
 
+/// Where the cue button goes.
+fn cue_mark() -> Div {
+    div()
+        .absolute()
+        .ml(px(-6.))
+        .w(px(12.))
+        .text_center()
+        .text_size(px(12.))
+        .line_height(px(11.))
+        .text_color(rgb(CUE))
+        .child("▲")
+}
+
 /// How close to an edge the pointer has to be to take hold of it.
 const REACH: f32 = 7.;
 
@@ -61,33 +75,41 @@ impl Prep {
         let d = &self.decks[deck];
         let off = d.track.is_none();
         let playing = d.view.playing || d.play_when_ready;
-        let round = |id: &'static str, name: &'static str, tint: Hsla| {
+        let round = |id: &'static str, tint: Hsla| {
             div()
                 .id((id, deck))
-                .size(px(48.))
+                .size(px(52.))
+                .flex_none()
                 .rounded_full()
                 .border_2()
                 .border_color(tint)
-                .text_color(tint)
                 .flex()
                 .items_center()
                 .justify_center()
-                .when(off, |e| e.opacity(0.35))
+                .when(off, |e| e.opacity(0.4))
                 .when(!off, |e| {
                     e.cursor_pointer()
-                        .hover(|e| e.bg(white().opacity(0.08)))
-                        .active(|e| e.bg(white().opacity(0.16)))
+                        .hover(|e| e.bg(tint.opacity(0.14)))
+                        .active(|e| e.bg(tint.opacity(0.3)))
                 })
-                .child(icon(name).size(px(19.)))
         };
-        let go: Hsla = rgb(GREEN).into();
-        let back = round("back", "skip-back", white())
+        let cue = round("cue", rgb(CUE).into())
+            .text_size(px(13.))
+            .font_bold()
+            .child("CUE")
             .role(Role::Button)
-            .aria_label("Back to the rest loop")
-            .tooltip(|w, cx| tooltip::Tooltip::new("Back to the rest loop").build(w, cx))
+            .aria_label("Cue: back to the rest loop")
+            .tooltip(move |w, cx| {
+                let tip = tooltip::Tooltip::new("Back to the rest loop");
+                if deck == 0 { tip.action(&ToRest, None) } else { tip.action(&ToRestB, None) }
+                    .build(w, cx)
+            })
             .on_click(cx.listener(move |s, _, _, cx| s.go_to_rest(deck, cx)))
             .test_support();
-        let play = round("play", if playing { "pause" } else { "play" }, go)
+        let go: Hsla = rgb(GREEN).into();
+        let play = round("play", go)
+            .when(playing, |e| e.bg(go.opacity(0.2)))
+            .child(icon(if playing { "pause" } else { "play" }).size(px(19.)).text_color(go))
             .role(Role::Button)
             .aria_label(if playing { "Pause" } else { "Play" })
             .tooltip(move |w, cx| {
@@ -101,32 +123,12 @@ impl Prep {
             })
             .on_click(cx.listener(move |s, _, w, cx| s.toggle_play(deck, w, cx)))
             .test_support();
-        let column = v_flex().w(px(74.)).flex_none().items_center().gap_3().py_3();
+        let column = v_flex().w(px(78.)).flex_none().items_center().gap_3().py_3();
         if small {
-            let muted = cx.theme().muted_foreground;
-            let key = div().text_xs().text_color(muted).child(["Space", "⇧ Space"][deck]);
-            let play = v_flex().items_center().gap_1().child(play).child(key);
-            let jump = |id: &'static str, name: IconName, tip: &'static str, bars: i32| {
-                Button::new((id, deck))
-                    .icon(name)
-                    .ghost()
-                    .small()
-                    .disabled(off)
-                    .tooltip(tip)
-                    .on_click(cx.listener(move |s, _, _, cx| s.step(deck, bars, cx)))
-            };
-            let jumps = h_flex()
-                .child(jump("phrase-back", IconName::ChevronLeft, "Back 4 bars", -4))
-                .child(jump("phrase-on", IconName::ChevronRight, "On 4 bars", 4));
-            return if deck == 0 {
-                column.child(back).child(play).child(jumps)
-            } else {
-                column.child(jumps).child(play).child(back)
-            };
+            return column.child(cue).child(play);
         }
         column
-            .child(back)
-            .child(play)
+            .h_full()
             .child(
                 v_flex()
                     .items_center()
@@ -171,6 +173,108 @@ impl Prep {
                     .tooltip_with_action("Metronome", &ToggleMetronome, None)
                     .on_click(cx.listener(|s, _, _, cx| s.toggle_metronome(cx))),
             )
+            .child(div().flex_1())
+            .child(cue)
+            .child(play)
+    }
+
+    /// The crossfader, standing between the two players' buttons.
+    pub(super) fn crossfader(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let me = cx.entity();
+        let line = |at: f32, wide: f32| {
+            div()
+                .absolute()
+                .top(relative(at))
+                .left(relative(0.5))
+                .ml(px(-wide / 2.))
+                .mt(px(-0.5))
+                .w(px(wide))
+                .h(px(1.))
+                .bg(white().opacity(0.3))
+        };
+        let fader = div()
+            .id("crossfader")
+            .role(Role::Slider)
+            .aria_label("Crossfader between player A and B")
+            .relative()
+            .flex_1()
+            .w(px(56.))
+            .cursor(CursorStyle::ResizeUpDown)
+            .on_prepaint(move |b, _, cx| me.update(cx, |s, _| s.fader = b))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|s, e: &MouseDownEvent, w, cx| {
+                    s.drag = Some(Drag::Cross);
+                    if e.click_count > 1 {
+                        s.move_cross(0.5, cx);
+                    } else {
+                        s.drag_cross(e.position.y, cx);
+                    }
+                    w.focus(&s.focus, cx);
+                }),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(0.5))
+                    .ml(px(-1.))
+                    .w(px(2.))
+                    .bg(white().opacity(0.22)),
+            )
+            .children([line(0., 30.), line(0.5, 20.), line(1., 30.)])
+            .child(
+                div()
+                    .absolute()
+                    .top(relative(self.cross))
+                    .left(relative(0.5))
+                    .ml(px(-20.))
+                    .mt(px(-4.))
+                    .w(px(40.))
+                    .h(px(8.))
+                    .rounded(px(2.))
+                    .bg(rgb(0xc8c8c8))
+                    .shadow_md(),
+            );
+        let end = |deck: usize| {
+            Button::new(("cross", deck))
+                .label(DECKS[deck])
+                .ghost()
+                .xsmall()
+                .tooltip(format!("Only player {}", DECKS[deck]))
+                .on_click(cx.listener(move |s, _, _, cx| s.move_cross(deck as f32, cx)))
+        };
+        let (a, b) = (end(0), end(1));
+        v_flex().flex_1().min_h_0().items_center().gap_2().child(a).child(fader).child(b)
+    }
+
+    /// Whether this player follows the other one's tempo and beats, or is the one followed.
+    fn sync_buttons(&self, deck: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let off = self.decks[0].track.is_none() || self.decks[1].track.is_none();
+        let other = DECKS[1 - deck];
+        let button = |id: &'static str, name: &'static str, tip: String, follows: usize| {
+            let on = self.synced == Some(follows);
+            Button::new((id, deck))
+                .xsmall()
+                .w(px(88.))
+                .map(|b| if on { b.primary() } else { b.secondary() })
+                .disabled(off && !on)
+                .child(div().text_size(px(11.)).font_bold().child(name))
+                .accessibility_label(name)
+                .tooltip(tip)
+                .on_click(cx.listener(move |s, _, _, cx| s.toggle_sync(follows, cx)))
+        };
+        v_flex()
+            .flex_none()
+            .gap_1()
+            .child(button(
+                "sync",
+                "BEAT SYNC",
+                format!("Follow player {other}'s tempo and beats"),
+                deck,
+            ))
+            .child(button("master", "MASTER", format!("Player {other} follows this one"), 1 - deck))
     }
 
     pub(super) fn toggle_loop(&mut self, cx: &mut Context<Self>) {
@@ -226,14 +330,11 @@ impl Prep {
                     ),
             )
             .child(
-                div()
-                    .flex_none()
-                    .min_w(px(92.))
-                    .text_right()
-                    .text_size(px(26.))
-                    .font_bold()
-                    .child(format!("{:.2}", track.grid.tempo_at(pos).bpm)),
+                div().flex_none().min_w(px(92.)).text_right().text_size(px(26.)).font_bold().child(
+                    format!("{:.2}", track.grid.tempo_at(pos).bpm * self.decks[deck].view.speed),
+                ),
             )
+            .when(self.two, |e| e.child(self.sync_buttons(deck, cx)))
     }
 
     /// What is coming, while a set has been started.
@@ -300,7 +401,7 @@ impl Prep {
         let Some(track) = self.on(deck) else { return base };
         let share = |sec: f64| relative((sec / track.duration) as f32);
         let pos = self.pos(deck);
-        let half = self.span() / 2.;
+        let half = self.span_of(deck) / 2.;
         // The parts of the drop come last, to be on top where the intro overlaps them.
         let labels = Part::ENDS.into_iter().chain(Part::ALL).filter_map(|part| {
             let bars = self.range_on(deck, part)?;
@@ -360,6 +461,11 @@ impl Prep {
             }))
             .children(changes)
             .children(strips)
+            .children(
+                self.drop_on(deck)
+                    .and_then(|d| d.rest)
+                    .map(|r| cue_mark().bottom(px(1.)).left(share(track.grid.bar(r.0)))),
+            )
             .children(labels)
             .when(shows_window, |e| {
                 e.child(
@@ -400,12 +506,19 @@ impl Prep {
             .bg(black())
             .on_prepaint(move |b, _, cx| me.update(cx, |s, _| s.decks[deck].bounds[1] = b));
         let Some(track) = self.on(deck) else { return base };
-        let span = self.span();
+        let span = self.span_of(deck);
         let pos = self.pos(deck);
         let (from, to) = (pos - span / 2., pos + span / 2.);
         let share = |sec: f64| ((sec - from) / span) as f32;
         let on_grid = self.mode == Mode::Grid || self.two;
+        // Two waveforms meet at their middles, so that it shows when their beats do.
+        let shape = match (self.two, deck) {
+            (false, _) => Shape::Whole,
+            (_, 0) => Shape::Up,
+            _ => Shape::Down,
+        };
         let scene = Scene {
+            shape,
             levels: self.decks[deck].levels.clone(),
             grid: track.grid.clone(),
             duration: track.duration,
@@ -431,7 +544,7 @@ impl Prep {
                     .absolute()
                     .size_full(),
             )
-            .children(self.bar_numbers(track, from, to, share))
+            .children(self.bar_numbers(track, from, to, share, self.two && deck == 0))
             .children(labels)
             .when(on_grid, |e| e.children(self.tempo_flags(deck, track, share, cx)))
             .child(
@@ -443,6 +556,20 @@ impl Prep {
                     .ml(px(-1.))
                     .w(px(2.))
                     .bg(rgb(crate::wave::PLAYHEAD)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .map(|e| if deck == 0 { e.top(px(26.)) } else { e.bottom(px(26.)) })
+                    .right(relative(0.5))
+                    .mr(px(7.))
+                    .px_1()
+                    .rounded(px(2.))
+                    .bg(black().opacity(0.6))
+                    .text_color(rgb(0x3b9dff))
+                    .text_sm()
+                    .font_bold()
+                    .child(bar_and_beat(&track.grid, pos)),
             )
             .children(self.hint.filter(|(d, _)| *d == deck).map(|(_, bar)| {
                 let at = track.grid.bar(bar);
@@ -558,6 +685,7 @@ impl Prep {
         from: f64,
         to: f64,
         share: impl Fn(f64) -> f32,
+        upper: bool,
     ) -> Vec<Div> {
         let first = track.grid.bar_of(from.max(0.)).floor() as i32;
         let last = track.grid.bar_of(to.min(track.duration)).ceil() as i32;
@@ -570,7 +698,8 @@ impl Prep {
             .map(|(b, x)| {
                 div()
                     .absolute()
-                    .bottom(px(3.))
+                    // The waveform of the upper of two players stands on the bottom.
+                    .map(|e| if upper { e.top(px(3.)) } else { e.bottom(px(3.)) })
                     .left(relative(x))
                     .ml(px(9.))
                     .text_xs()
@@ -638,7 +767,7 @@ impl Prep {
         let track = self.on(deck)?;
         let b = self.decks[deck].bounds[1];
         let near = |bar: i32| {
-            let share = (track.grid.bar(bar) - self.pos(deck)) / self.span() + 0.5;
+            let share = (track.grid.bar(bar) - self.pos(deck)) / self.span_of(deck) + 0.5;
             (b.size.width * share as f32 - (x - b.origin.x)).abs()
         };
         let edges = Part::ALL
@@ -730,7 +859,7 @@ impl Prep {
         let (dx, dy) = (f32::from(by.x), f32::from(by.y));
         if dx.abs() > dy.abs() {
             let width = f32::from(self.decks[deck].bounds[1].size.width).max(1.);
-            let to = self.pos(deck) - f64::from(dx / width) * self.span();
+            let to = self.pos(deck) - f64::from(dx / width) * self.span_of(deck);
             self.active = deck;
             self.seek(deck, to, cx);
         } else {
@@ -1052,6 +1181,7 @@ impl Prep {
             let again = named == Some(part);
             named = Some(part);
             let scene = Scene {
+                shape: Shape::Whole,
                 levels: self.decks[deck].levels.clone(),
                 grid: track.grid.clone(),
                 duration: track.duration,
@@ -1173,16 +1303,22 @@ impl Prep {
         let can = self.plan(deck, 0.).is_some();
         let running = self.decks[deck].lead.is_some();
         let track = self.on(deck);
-        let place = track.map(|t| {
-            let bar = t.grid.bar_of(self.pos(deck)).max(0.);
-            let beat = (bar.fract() * f64::from(BEATS_PER_BAR)) as i32 + 1;
-            format!("Bar {}, beat {beat}", bar as i32 + 1)
-        });
+        let jump = |id: &'static str, name: IconName, tip: &'static str, bars: i32| {
+            Button::new((id, deck))
+                .icon(name)
+                .secondary()
+                .small()
+                .disabled(track.is_none())
+                .tooltip(tip)
+                .on_click(cx.listener(move |s, _, _, cx| s.step(deck, bars, cx)))
+        };
         h_flex()
             .h(px(42.))
             .flex_none()
             .px_3()
             .gap_2()
+            .child(jump("phrase-back", IconName::ChevronLeft, "Back 4 bars", -4))
+            .child(jump("phrase-on", IconName::ChevronRight, "On 4 bars", 4))
             .child(
                 Button::new(("rest", deck))
                     .icon(icon("repeat"))
@@ -1218,11 +1354,14 @@ impl Prep {
                     .on_click(cx.listener(move |s, _, _, cx| s.start_rest(deck, cx))),
             )
             .child(div().flex_1())
-            .children(
-                place.map(|p| div().text_sm().text_color(cx.theme().muted_foreground).child(p)),
-            )
             .when(deck == 0, |e| e.child(self.zoom_buttons(cx)))
     }
+}
+
+/// Counted from one, as in "5.1 Bars" for the first beat of the fifth bar.
+fn bar_and_beat(grid: &crate::grid::Grid, pos: f64) -> String {
+    let beats = (grid.bar_of(pos) * f64::from(BEATS_PER_BAR) + 1e-6).floor().max(0.) as i32;
+    format!("{}.{} Bars", beats / BEATS_PER_BAR + 1, beats % BEATS_PER_BAR + 1)
 }
 
 pub fn phrases_text(n: f64) -> String {

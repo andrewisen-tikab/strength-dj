@@ -13,6 +13,7 @@ The Player lives in `player/`. Run commands from there, with Bun 1.5 or later.
 The Preparation App lives in `prep/`, in Rust and GPUI. Run `cargo fmt`, `cargo clippy --all-targets` and `cargo test` from there.
 
 - The lead-in is written in both apps. Change `shared/lead-in.json` with it, since both test suites read it.
+- Search is written in both apps too, and `shared/search.json` is its shared test in the same way.
 - When trying the app from a script, set `STRENGTH_DJ_HOME` to a scratch folder so the user's collection is left alone, and `STRENGTH_DJ_SILENT=1` for no sound.
 
 ## Agent skills
