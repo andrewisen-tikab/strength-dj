@@ -32,6 +32,8 @@ impl Prep {
 
     /// Turns a playlist's name into a text box.
     fn name_playlist(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
+        // Another one may still be getting its name in the same text box.
+        self.named(cx);
         let Some(list) = self.saved.playlist(id) else { return };
         // A new one is named by typing, with nothing to delete first.
         let name = if list.name == UNTITLED { String::new() } else { list.name.clone() };

@@ -232,6 +232,7 @@ fn from_songs_to_the_phone() {
     app.tell("click label:\"Iron Hours\" count=2");
     assert_eq!(app.label("id:tempo-0"), "128.00 BPM");
     app.tell("key cmd-2");
+    let start = app.label("id:time-0");
     app.click("label:Play");
     app.wait_for("label:Pause", |found| (!found.is_empty()).then_some(()));
     let at = app.label("id:time-0");
@@ -239,7 +240,19 @@ fn from_songs_to_the_phone() {
     assert_ne!(app.label("id:time-0"), at);
     app.picture("parts");
     app.tell("key space");
+    assert_ne!(app.label("id:time-0"), start);
     app.click("label:\"Cue: back to the rest loop\"");
+    app.wait_for("id:time-0", |t| (t.first()?["label"] == start.as_str()).then_some(()));
+
+    // Starting on a second playlist keeps the name that was typed for the first.
+    for name in ["Legs", "Arms"] {
+        app.tell("key cmd-n");
+        app.tell("wait 200");
+        app.tell(&format!("type {name}"));
+    }
+    app.tell("key enter");
+    app.wait_for("role:button label:Legs", |found| (!found.is_empty()).then_some(()));
+    app.wait_for("role:button label:Arms", |found| (!found.is_empty()).then_some(()));
 
     // Two players, with one following the other.
     app.tell("key cmd-4");

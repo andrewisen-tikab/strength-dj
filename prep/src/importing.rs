@@ -13,9 +13,9 @@ pub struct Importing {
     reading: Vec<File>,
     done: usize,
     pub failed: Vec<String>,
-    pub added: Vec<u32>,
-    /// The player that the files were dropped on.
-    pub load_to: Option<usize>,
+    pub added: Vec<(PathBuf, u32)>,
+    /// The files that were dropped on a player, by its number.
+    dropped: Vec<(usize, Vec<PathBuf>)>,
 }
 
 impl Importing {
@@ -28,6 +28,21 @@ impl Importing {
                 None => self.waiting.push_back(File { path, lists: list.into_iter().collect() }),
             }
         }
+    }
+
+    /// Remembers what was dropped on a player. A later drop on the same one replaces it.
+    pub fn drop_on(&mut self, deck: usize, paths: Vec<PathBuf>) {
+        self.dropped.retain(|(d, _)| *d != deck);
+        self.dropped.push((deck, paths));
+    }
+
+    /// Which track each player gets: the first that was dropped on it, however long it took to read.
+    pub fn to_load(&self) -> Vec<(usize, u32)> {
+        let id = |path| self.added.iter().find(|(p, _)| p == path).map(|(_, id)| *id);
+        self.dropped
+            .iter()
+            .filter_map(|(d, paths)| Some((*d, paths.iter().find_map(id)?)))
+            .collect()
     }
 
     /// The next file to read.
@@ -84,6 +99,21 @@ mod tests {
         importing.finish(&"c".into());
         assert!(importing.is_over());
         assert_eq!(importing.progress(), (3, 3));
+    }
+
+    #[test]
+    fn a_player_gets_the_first_file_that_was_dropped_on_it() {
+        let mut importing = Importing::default();
+        importing.add(paths(&["earlier", "a", "b", "c"]), None);
+        importing.drop_on(0, paths(&["b"]));
+        importing.drop_on(1, paths(&["c"]));
+        importing.drop_on(0, paths(&["broken", "a", "b"]));
+        // In the order that they were read.
+        importing.added =
+            ["earlier", "b", "c", "a"].iter().zip(1..).map(|(p, id)| (p.into(), id)).collect();
+        assert_eq!(importing.to_load(), [(1, 3), (0, 4)]);
+        importing.added.truncate(1);
+        assert_eq!(importing.to_load(), []);
     }
 
     #[test]
