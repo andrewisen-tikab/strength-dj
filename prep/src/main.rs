@@ -1,0 +1,119 @@
+//! The Preparation App: marks the user's songs for the Strength DJ Player.
+mod analyse;
+mod app;
+mod audio;
+mod decode;
+mod export;
+mod grid;
+mod store;
+mod track;
+mod wave;
+
+use gpui_kit::{
+    component::{
+        TitleBar,
+        theme::{Theme, ThemeMode},
+    },
+    *,
+};
+use std::path::PathBuf;
+
+fn main() {
+    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    match args.first().and_then(|a| a.to_str()) {
+        Some("--grid") => return print_grids(&args[1..]),
+        Some("--add") => {
+            if let Err(error) = add(&args[1..]) {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        _ => {}
+    }
+    let opened = store::Store::open().and_then(|store| Ok((store.load()?, store)));
+    let (saved, store) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            // Starting empty would save over the collection, so stop and say why instead.
+            let text = format!("Strength DJ could not open your collection.\n\n{error:#}")
+                .replace(['"', '\\'], "'");
+            let script = format!("display alert \"Strength DJ\" message \"{text}\" as critical");
+            let _ = std::process::Command::new("/usr/bin/osascript").args(["-e", &script]).status();
+            std::process::exit(1);
+        }
+    };
+    gpui_kit::application().with_assets(gpui_kit::assets::AllAssets).run(move |cx: &mut App| {
+        gpui_kit::init(cx);
+        Theme::change(ThemeMode::Dark, None, cx);
+        // Messages stay clear of the players at the top.
+        Theme::global_mut(cx).notification.placement = Anchor::BottomRight;
+        app::init(cx);
+        let screen = cx.primary_display().map_or(size(px(1440.), px(900.)), |d| d.bounds().size);
+        let room = size(screen.width.min(px(1520.)), (screen.height - px(80.)).min(px(980.)));
+        let bounds = Bounds::centered(None, room, cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(1260.), px(760.))),
+            ..TitleBar::window_options()
+        };
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            window.set_window_title("Strength DJ");
+            cx.new(|cx| {
+                let mut prep = app::Prep::new(store, saved, window, cx);
+                // Songs named on the command line are added, as if they were dropped on the window.
+                if !args.is_empty() {
+                    prep.import(args, window, cx);
+                }
+                prep
+            })
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
+
+/// `strength-dj --grid song.mp3 …` prints what would be suggested, to compare changes to the detection.
+fn print_grids(files: &[PathBuf]) {
+    for path in files {
+        let grid = match decode::decode(path) {
+            Ok(audio) => analyse::analyse(&audio).grid,
+            Err(error) => {
+                eprintln!("{}: {error:#}", path.display());
+                continue;
+            }
+        };
+        let tempos = grid.iter().flat_map(|g| g.tempos());
+        let text: Vec<_> = tempos.map(|t| format!("{:.3}={}", t.at, t.bpm)).collect();
+        println!("{}\t{}", path.file_name().unwrap_or_default().to_string_lossy(), text.join(" "));
+    }
+}
+
+/// `strength-dj --add music …` adds songs, folders or a Player's `library.json` without the window.
+/// The app has to be closed, since it would save over them.
+fn add(paths: &[PathBuf]) -> anyhow::Result<()> {
+    let store = store::Store::open()?;
+    let mut saved = store.load()?;
+    let mut files = Vec::new();
+    for path in paths {
+        app::find_audio(&path.canonicalize()?, &mut files);
+    }
+    let mut id = saved.tracks.iter().map(|t| t.id + 1).max().unwrap_or(0);
+    for file in files {
+        let mut found = Vec::new();
+        if file.extension().is_some_and(|e| e == "json") {
+            for track in &store::read_player_library(&file)?.tracks {
+                found.push(store.adopt(id + found.len() as u32, &file, track)?);
+            }
+        } else if saved.tracks.iter().all(|t| t.path != file) {
+            found.push(store.import(id, &file)?);
+        }
+        for track in found {
+            println!("{}\t{} BPM\t{}", track.title, track.grid.text(), track.status().text());
+            id += 1;
+            saved.tracks.push(track);
+        }
+        store.save(&saved)?;
+    }
+    Ok(())
+}

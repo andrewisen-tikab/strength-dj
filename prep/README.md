@@ -1,0 +1,51 @@
+# Strength DJ for Mac
+
+The Preparation App: import songs, check their beatgrid, mark the drops, and export a folder for the phone.
+
+## Start it
+
+Build the app once, then open it like any other. It needs a recent Rust and Bun.
+
+```sh
+prep/scripts/bundle.sh
+open "prep/build/Strength DJ.app"
+```
+
+While developing, run `cargo run` in `prep/`.
+
+## Prepare a track
+
+1. **Import** songs, or drop files or folders on the list. The files stay where they are.
+2. **Grid:** turn on the metronome and listen. Move the grid until the tall lines sit on the kicks.
+   For a mash-up, put the playhead where the tempo changes and press **Tempo change here**.
+3. **Parts:** play to where a part starts and press `1` for the rest loop, `2` for the build-up or `3` for the drop.
+   Drag the edges to adjust. **+** adds another drop.
+4. **Lead-in:** hear what the phone will play after Start set.
+5. **Export**, then upload the folder.
+
+## Keys
+
+| Key | Does |
+| --- | --- |
+| Space | Play or pause |
+| ← → | Back or on one bar, with Shift four bars |
+| 1 2 3 | Mark the rest loop, build-up or drop at the playhead |
+| [ ] | Previous or next drop |
+| , . | Move the grid 5 ms |
+| L, M | Loops, metronome |
+| S | Play from Start set |
+| Home | Back to the rest loop |
+| Enter | Load the selected track |
+| ⌘Z, ⇧⌘Z | Undo, redo |
+| ⌘1 to ⌘4 | Grid, Parts, Lead-in, Two players |
+| ⌘O, ⌘E, ⌘F | Import, export, search |
+
+Drag or scroll sideways on the large waveform to move through the song, and scroll up or down to zoom.
+
+## Where things are kept
+
+The collection is in `~/Library/Application Support/Strength DJ`. It holds the marks, covers and waveforms, never the music.
+
+`strength-dj --add <files>` adds songs without opening the window, and takes a Player's `library.json` with its parts.
+`strength-dj --grid <files>` prints the suggested beatgrids. `STRENGTH_DJ_HOME` uses another folder, and
+`STRENGTH_DJ_SILENT=1` plays without sound.

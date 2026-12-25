@@ -7,3 +7,7 @@ dist/
 player/music/
 
 resources/music/
+
+# The Mac app
+prep/target/
+prep/build/

@@ -1,6 +1,6 @@
 # Strength DJ
 
-**Status:** Player in progress in `player/`, with invented tracks. Preparation App not started in this repository\
+**Status:** First working versions of the Player in `player/` and the Preparation App in `prep/`. The Player is still to be tested on the iPhone\
 **Last updated:** 2026-12-24
 
 Terms in bold are defined in [GLOSSARY.md](GLOSSARY.md).
@@ -24,8 +24,8 @@ Prefer predictable, manually editable musical behavior over opaque automation.
    the **Drop**.
 3. The **Drop** arrives when the **Build-up** ends, and the **Drop Section**
    repeats for as long as the set lasts.
-4. The user presses **Start Rest**, and the **Track** returns to its **Rest
-   Loop**.
+4. The user presses **Start Rest**, and the **Track** moves on to the **Rest
+   Loop** of its next **Drop**. After the last one, it starts again from the first.
 
 There are no planned workout sessions: the user chooses tracks freely, as in
 Spotify or SoundCloud.
@@ -54,18 +54,18 @@ and the track collection with waveform previews below. See the
 [proposed UI](https://claude.ai/artifact/XkENCphnEhWngj7ueEmGkn) (private link).
 
 - **Import:** adds the user's own MP3 files and leaves the originals in place.
-- **Beatgrid:** detects the BPM and first beat as suggestions. The user can nudge
-  the first beat, type a BPM, or double or halve it. Tracks are assumed to have a
-  steady tempo.
-- **Marking:** the user marks the **Rest Loop**, **Build-up** and **Drop
-  Section** by hand on a large waveform. Markers snap to bars, and loops are
+- **Beatgrid:** detects the BPM, first beat and **Tempo Changes** as suggestions. The user can nudge
+  the first beat, type a BPM, or double or halve it. Mash-ups can have any number
+  of **Tempo Changes**, each at the start of a bar.
+- **Marking:** the user marks one or more **Drops**, each with a **Rest Loop**,
+  **Build-up** and **Drop Section**, by hand on a large waveform. Markers snap to bars, and loops are
   whole **Phrases**.
 - **Playback:** plays and seeks freely in any **Track**, and previews loops and
   the full **Lead-in**.
 - **Two players:** loads two tracks side by side to hear how the **Player** will
   switch from one **Rest Loop** to the other. Nothing is saved for the pair.
 - **Export:** produces one folder containing the **Player**, the track data and
-  copies of the MP3 files. Tracks without all three parts marked are left out.
+  copies of the MP3 files. Tracks without a complete **Drop** are left out.
   The user uploads the folder with an FTP program.
 
 ## 5. Player
@@ -87,7 +87,10 @@ One main button offers a single action at a time:
 | ---------------------------- | --------------- | ------------------------------------------ |
 | **Rest Loop** playing        | **Start Set**   | Begins the **Lead-in**                     |
 | **Lead-in** playing          | **Cancel**      | Returns to the **Rest Loop** at the next bar line |
-| **Drop Section** playing     | **Start Rest**  | Returns to the **Rest Loop** at the next bar line |
+| **Drop Section** playing     | **Start Rest**  | Moves to the next **Drop**'s **Rest Loop** at the next bar line |
+
+- A **Track** with several **Drops** shows which one the next set leads to. The user
+  can pick another, or tap the waveform just before it.
 
 - Returning to the **Rest Loop** uses a short crossfade.
 - Picking another **Track** while resting crossfades to its **Rest Loop** over
@@ -150,11 +153,13 @@ cannot disturb a lift.
 
 ## 9. Left to implementation
 
-- The export format. `player/src/schema.ts` defines what the **Preparation App**
-  writes as `library.json`: the time of the first beat, and parts counted in bars
-  from it. It may still change.
-- Rust libraries for decoding, playback and BPM detection. Check maintenance,
-  licensing and MP3 support before choosing.
+- The export format is version 2 of `library.json`, defined in `player/src/schema.ts`.
+  The beatgrid is a list of tempos, and parts are counted in bars from its first
+  beat. It may still change.
+- The **Preparation App** decodes with macOS's own `afconvert`, plays with `cpal`,
+  and detects the **Beatgrid** with its own code in `prep/src/analyse.rs`.
+- Both apps work out the **Lead-in** themselves, and are tested against the same
+  cases in `shared/lead-in.json`.
 - Keeping marker positions aligned between the Mac and Safari, since MP3 decoders
   can add different amounts of silence at the start of a file. In a test, the Mac's
   decoder and a Chromium browser were 13 ms apart. Safari is still to be measured.

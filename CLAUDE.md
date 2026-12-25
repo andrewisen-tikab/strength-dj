@@ -8,6 +8,13 @@ The Player lives in `player/`. Run commands from there, with Bun 1.5 or later.
 - Prefer TanStack libraries where they fit. The app is on Solid 2, so check that a Solid adapter's peer dependency allows it, and otherwise use the framework-free core package.
 - Data from TanStack Query is a deep reactive proxy. Pass it through `snapshot()` before using it in the frame loop, audio or canvas code.
 
+## Mac app code
+
+The Preparation App lives in `prep/`, in Rust and GPUI. Run `cargo fmt`, `cargo clippy --all-targets` and `cargo test` from there.
+
+- The lead-in is written in both apps. Change `shared/lead-in.json` with it, since both test suites read it.
+- When trying the app from a script, set `STRENGTH_DJ_HOME` to a scratch folder so the user's collection is left alone, and `STRENGTH_DJ_SILENT=1` for no sound.
+
 ## Agent skills
 
 ### Issue tracker
