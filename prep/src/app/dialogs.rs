@@ -1,6 +1,7 @@
 //! Questions that open over the window, and the choosing of files.
 use super::*;
 use crate::export::{check_folder, export, find_player};
+use crate::track::Seen;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariant, ButtonVariants as _},
@@ -66,8 +67,11 @@ impl Prep {
                 let Some(path) = paths.into_iter().next() else { return };
                 if let Some(track) = this.track_mut(id) {
                     track.path = path;
+                    // It is listened to, unless it is known to be the same file.
+                    track.seen = track.seen.or(Some(Seen::default()));
                     this.save_soon(cx);
                     this.load(this.active, id, window, cx);
+                    this.check_files(false, window, cx);
                 }
             });
         })
@@ -308,7 +312,7 @@ impl Prep {
                         .child(Button::new("no").label("Cancel").outline().on_click(|_, window, cx| window.close_dialog(cx)))
                         .child(Button::new("yes").label("Export").primary().disabled(!can).on_click(move |_, window, cx| {
                             window.close_dialog(cx);
-                            go.update(cx, |app, cx| app.export_now(window, cx));
+                            go.update(cx, |app, cx| app.check_files(true, window, cx));
                         })),
                 )
         });
@@ -334,10 +338,13 @@ impl Prep {
         .detach();
     }
 
-    pub(super) fn export_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Exports what is ready, without the tracks in `skip`.
+    pub(super) fn export_now(&mut self, skip: &[u32], window: &mut Window, cx: &mut Context<Self>) {
+        self.exporting = None;
         let Some(player) = find_player() else { return };
-        let (store, tracks, to) =
-            (self.store.clone(), self.saved.tracks.clone(), self.saved.export_to.clone());
+        let (store, to) = (self.store.clone(), self.saved.export_to.clone());
+        let mut tracks = self.saved.tracks.clone();
+        tracks.retain(|t| !skip.contains(&t.id));
         let playlists = self.saved.playlists.clone();
         let done = Arc::new(AtomicUsize::new(0));
         let total = tracks.iter().filter(|t| t.status().is_ready()).count();

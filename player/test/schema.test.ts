@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 
-import { LeadInTarget, Library } from "../src/schema"
+import { LeadInTarget, Library, readLibrary } from "../src/schema"
 import { load, save } from "../src/storage"
 
 const raw: unknown = await Bun.file("public/library.json").json()
@@ -82,4 +82,19 @@ describe("saved lead-in", () => {
       expect(load("target", LeadInTarget, 30)).toBe(30)
     },
   )
+})
+
+test("one track that is not right doesn't stop the others", () => {
+  const [, second] = library.tracks
+  const odd = { ...second, duration: 1 }
+  const lists = [
+    { ...legs, tracks: [first.id, second?.id] },
+    { id: 1, name: "Odd", tracks: [second?.id] },
+  ]
+  const read = readLibrary({ version: 2, tracks: [first, odd], playlists: lists })
+  expect(read.tracks).toEqual([first])
+  expect(read.playlists).toEqual([legs])
+  expect(readLibrary(raw)).toEqual(library)
+  expect(() => readLibrary({ version: 2, tracks: [odd] })).toThrow()
+  expect(() => readLibrary("<!doctype html>")).toThrow()
 })

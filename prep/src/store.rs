@@ -1,10 +1,10 @@
 //! Everything the app keeps between runs, in `~/Library/Application Support/Strength DJ`.
 use crate::{
-    analyse::{Analysis, OVERVIEW, Wave, analyse},
+    analyse::{Analysis, OVERVIEW, Wave, analyse, mono, wave},
     decode::{decode, name_from_file, read_tags},
     grid::{Bars, Grid, Tempo},
     parts,
-    track::{Drop, Ends, Genre, Parts, Track},
+    track::{Drop, Ends, Genre, Parts, Seen, Track},
 };
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
@@ -13,7 +13,7 @@ use std::{
     collections::HashMap,
     ffi::OsString,
     fs,
-    io::Cursor,
+    io::{Cursor, Write as _},
     path::{Path, PathBuf},
 };
 
@@ -94,8 +94,8 @@ impl Collection {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         let mut names: HashMap<PathBuf, HashMap<OsString, Vec<PathBuf>>> = HashMap::new();
         let known: Vec<PathBuf> = self.tracks.iter().map(|t| t.path.clone()).collect();
-        let mut count = 0;
-        for track in self.tracks.iter_mut().filter(|t| !t.path.exists()) {
+        let mut found: Vec<(usize, PathBuf)> = Vec::new();
+        for (i, track) in self.tracks.iter().enumerate().filter(|(_, t)| !t.path.exists()) {
             let Some(near) = track.path.ancestors().skip(1).find(|p| p.is_dir()) else { continue };
             // Never searches a whole disk or home folder.
             if home.starts_with(near) || near.components().count() < 4 {
@@ -106,11 +106,16 @@ impl Collection {
             if let Some([only]) = same.map(Vec::as_slice)
                 && !known.contains(only)
             {
-                track.path.clone_from(only);
-                count += 1;
+                found.push((i, only.clone()));
             }
         }
-        count
+        // Different songs can have the same file name, and then nothing says whose file this is.
+        let all = found.clone();
+        found.retain(|(_, path)| all.iter().filter(|(_, p)| p == path).count() == 1);
+        for (i, path) in &found {
+            self.tracks[*i].path.clone_from(path);
+        }
+        found.len()
     }
 
     /// Takes a track out of the collection and every playlist.
@@ -184,7 +189,10 @@ pub struct Store {
 /// Writes next to the file first, so that a crash never leaves half of one.
 pub fn write_whole(path: &Path, bytes: &[u8]) -> Result<()> {
     let part = path.with_extension("part");
-    fs::write(&part, bytes)?;
+    let mut file = fs::File::create(&part)?;
+    file.write_all(bytes)?;
+    // Or the new name could survive a power cut without what is in it.
+    file.sync_all()?;
     fs::rename(&part, path)?;
     Ok(())
 }
@@ -198,6 +206,15 @@ impl Store {
                 .join("Library/Application Support/Strength DJ"),
         };
         Self::at(dir)
+    }
+
+    /// Call this before changing anything: two apps at once would save over each other's work.
+    pub fn claim(&self) -> Result<()> {
+        let lock = fs::File::create(self.dir.join("lock"))?;
+        ensure!(lock.try_lock().is_ok(), "Strength DJ is already open. Quit it first.");
+        // Held until the app ends.
+        std::mem::forget(lock);
+        Ok(())
     }
 
     pub fn at(dir: PathBuf) -> Result<Self> {
@@ -261,7 +278,7 @@ impl Store {
         Some(Wave { detail: columns(detail), overview: columns(overview), peaks: peaks.to_vec() })
     }
 
-    fn save_wave(&self, id: u32, wave: &Wave) -> Result<()> {
+    pub fn save_wave(&self, id: u32, wave: &Wave) -> Result<()> {
         let mut bytes = (wave.peaks.len() as u32).to_le_bytes().to_vec();
         bytes.extend(&wave.peaks);
         bytes.extend(wave.overview.iter().chain(&wave.detail).flatten());
@@ -299,9 +316,23 @@ impl Store {
             ends: None,
             genre,
             looked: 0,
+            seen: Seen::at(path),
         };
         track.suggest(found);
         Ok(track)
+    }
+
+    /// Listens again to a file that changed. Gives its length and waveform if it sounds different,
+    /// which it doesn't when only its tags were edited. Slow, so not for the main thread.
+    pub fn listen_again(&self, track: &Track) -> Result<Option<(f64, Wave)>> {
+        let audio = decode(&track.path)?;
+        let wave = wave(&mono(&audio));
+        let same = (audio.seconds() - track.duration).abs() < 1e-3;
+        if same && self.wave(track.id).is_some_and(|old| old == wave) {
+            return Ok(None);
+        }
+        // Nothing is saved here: the waveform has to change together with the track.
+        Ok(Some((audio.seconds(), wave)))
     }
 
     /// Stores a picture in the sizes the Player needs, and returns its main colour.
@@ -445,6 +476,14 @@ mod tests {
     }
 
     #[test]
+    fn only_one_app_at_a_time_can_change_the_collection() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_owned()).unwrap();
+        store.claim().unwrap();
+        assert!(store.claim().unwrap_err().to_string().contains("already open"));
+    }
+
+    #[test]
     fn keeps_a_collection_and_refuses_a_broken_one() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path().to_owned()).unwrap();
@@ -479,17 +518,21 @@ mod tests {
         for sub in ["EDM/new", "Pop", "Rock"] {
             fs::create_dir_all(music.join(sub)).unwrap();
         }
-        for file in ["EDM/new/one.mp3", "Pop/two.mp3", "Rock/two.mp3"] {
+        for file in ["EDM/new/one.mp3", "Pop/two.mp3", "Rock/two.mp3", "Rock/intro.mp3"] {
             fs::write(music.join(file), "").unwrap();
         }
         let track = |name| Track { path: music.join(name), ..crate::track::tests::track() };
-        let tracks = ["one.mp3", "two.mp3", "three.mp3", "Pop/two.mp3"].map(track).to_vec();
+        // Two different songs with the same file name, and only one of them is still here.
+        let intros = ["Old/intro.mp3", "Older/intro.mp3"].map(track);
+        let mut tracks = ["one.mp3", "two.mp3", "three.mp3", "Pop/two.mp3"].map(track).to_vec();
+        tracks.extend(intros);
         let mut all = Collection { tracks, ..Default::default() };
         assert_eq!(all.find_moved(), 1);
         // Two files could be the second one, so the user has to say which.
         let now: Vec<_> = all.tracks.iter().map(|t| t.path.strip_prefix(&music).unwrap()).collect();
         let want = ["EDM/new/one.mp3", "two.mp3", "three.mp3", "Pop/two.mp3"].map(Path::new);
-        assert_eq!(now, want);
+        assert_eq!(now[..4], want);
+        assert_eq!(now[4..], ["Old/intro.mp3", "Older/intro.mp3"].map(Path::new));
     }
 
     #[test]

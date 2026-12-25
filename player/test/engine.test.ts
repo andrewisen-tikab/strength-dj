@@ -85,6 +85,24 @@ test("cancelling a lead-in keeps the rest loop at the same volume", () => {
   for (const later of [0.1, 1, 10, 60]) expect(loudness(clock.now + later)).toBeCloseTo(0.85)
 })
 
+test("a new track goes on fading in when a set is started and cancelled", () => {
+  const { engine, play } = setUp()
+  play(1)
+  clock.now = 20
+  play(2)
+  clock.now = 21
+  engine.lead(30)
+  clock.now = 21.5
+  engine.cancel()
+  expect(jump(clock.now, clock.now + 6)).toBeLessThan(0.05)
+  // Together they stay as loud as one, or the new one would have jumped to its full volume.
+  for (const later of [0.1, 1, 3, 6]) {
+    expect(loudness(clock.now + later)).toBeGreaterThan(0.75)
+    expect(loudness(clock.now + later)).toBeLessThan(0.95)
+  }
+  expect(loudness(clock.now + 6)).toBeCloseTo(0.85)
+})
+
 test("a new track goes on fading in when a drop is chosen before the next bar", () => {
   const { engine, play } = setUp()
   play(1)

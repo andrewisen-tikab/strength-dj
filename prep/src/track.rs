@@ -156,6 +156,24 @@ pub struct Track {
     /// Which `parts::VERSION` has looked for its parts.
     #[serde(default)]
     pub looked: u32,
+    /// The file when it was last listened to, to notice that it was replaced.
+    #[serde(default)]
+    pub seen: Option<Seen>,
+}
+
+/// What tells one file from another without reading it: its size, and when it was changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seen {
+    size: u64,
+    changed: u64,
+}
+
+impl Seen {
+    pub fn at(path: &std::path::Path) -> Option<Self> {
+        let file = std::fs::metadata(path).ok()?;
+        let since = file.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(Self { size: file.len(), changed: since.as_millis() as u64 })
+    }
 }
 
 /// Where a track's parts come from.
@@ -198,7 +216,24 @@ impl Status {
 
 impl Track {
     pub fn last_bar(&self) -> i32 {
-        (self.grid.bar_of(self.duration) + 1e-6).floor() as i32
+        let mut last = (self.grid.bar_of(self.duration) + 1e-6).floor() as i32;
+        // A tempo change can come after the end, and then its bar is not in the track.
+        while last > 0 && self.grid.bar(last) > self.duration + 0.005 {
+            last -= 1;
+        }
+        last
+    }
+
+    /// Whether another file is where the track's file was, or only its tags have changed.
+    pub fn is_replaced(&self) -> bool {
+        self.seen.is_some() && Seen::at(&self.path).is_some_and(|now| Some(now) != self.seen)
+    }
+
+    /// Takes over another recording. The marks stay, but have to be checked before it is exported.
+    pub fn replaced(&mut self, duration: f64) {
+        self.duration = duration;
+        self.grid_checked = false;
+        self.parts = if self.drops.is_empty() { Parts::New } else { Parts::Suggested };
     }
 
     /// Where a part is, for one of the drops or for the whole track.
@@ -249,6 +284,9 @@ impl Track {
         }
         if self.drops.windows(2).any(|w| w[0].order() == w[1].order()) {
             return Status::Unfinished("Two drops start together".into());
+        }
+        if self.drops.windows(2).any(|w| w[0].order() > w[1].order()) {
+            return Status::Unfinished("Drops are out of order".into());
         }
         if self.parts == Parts::Suggested { Status::Suggested } else { Status::Ready }
     }
@@ -398,6 +436,10 @@ impl Track {
                 self.set_part(0, part, (bar, bar));
             }
         }
+        // Drops that were close can come in another order now. One that isn't done stays the last.
+        if self.drops.iter().all(Drop::is_complete) {
+            self.sort_drops(0);
+        }
     }
 }
 
@@ -432,6 +474,7 @@ pub mod tests {
             ends: Some(Ends { intro: Some(8), outro: Some(80) }),
             genre: Genre::Edm,
             looked: 0,
+            seen: None,
         }
     }
 
@@ -448,6 +491,77 @@ pub mod tests {
         assert_eq!(t.status().text(), "Drop 2 needs a build-up and drop section");
         t.drops.clear();
         assert_eq!(t.status(), Status::Unmarked);
+    }
+
+    /// Tracks as they are after all kinds of edits, whenever they say that they are ready.
+    pub fn ready_after_edits(count: usize, mut each: impl FnMut(&Track)) {
+        let mut last = 1u64;
+        let mut random = |below: i32| {
+            last = last.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963);
+            (last >> 33) as i32 % below
+        };
+        for _ in 0..count {
+            let mut t = track();
+            t.duration += f64::from(random(200)) / 100.;
+            // Starts with two drops that are done, the last of them somewhere near the end.
+            let second = t.last_bar() - 8 - random(40);
+            let section = Some((second, second + 4 + 4 * random(2)));
+            t.drops.push(Drop { rest: Some((8, 24)), build: Some(second - 4), section });
+            t.sort_drops(0);
+            for _ in 0..12 {
+                let drop = random(t.drops.len() as i32 + 1) as usize;
+                let last = t.last_bar();
+                // Often near the end, where a slower tempo pushes the drops together.
+                let from = if random(2) == 0 { random(140) - 5 } else { last - random(24) };
+                let bpm = f64::from(60 + random(130));
+                let tempo = random(t.grid.tempos().len() as i32) as usize;
+                match random(11) {
+                    0 => t.set_grid(t.grid.with_bpm(tempo, bpm, 0.)),
+                    1 => t.set_grid(Grid::steady(bpm, 0.)),
+                    2 if t.drops.len() < 4 => _ = t.add_drop(),
+                    3 | 4 => {
+                        let end = if random(2) == 0 { t.duration - 3. } else { 0. };
+                        let at = (end + f64::from(random(300)) / 100.).min(t.duration);
+                        t.set_grid(t.grid.with_change(at, bpm));
+                    }
+                    5 | 6 => {
+                        let last = t.grid.tempos().len() - 1;
+                        t.set_grid(t.grid.shifted_from(last, f64::from(random(300)) / 100.));
+                    }
+                    7 => t.set_grid(t.grid.without(tempo)),
+                    8 => t.set_part(0, Part::ENDS[random(2) as usize], (from, from)),
+                    kind => {
+                        let kind =
+                            if kind == 9 { Part::Rest } else { Part::ALL[random(3) as usize] };
+                        t.set_part(drop, kind, (from, from + 4 + random(20)));
+                        t.sort_drops(0);
+                    }
+                }
+                // No edit may leave them so, since nothing in the app puts them right by itself.
+                assert_ne!(t.status().text(), "Drops are out of order", "{t:?}");
+                if t.status() == Status::Ready {
+                    each(&t);
+                }
+            }
+        }
+    }
+
+    /// The most important of what the Player asks. `export.rs` has a test with the Player itself.
+    #[test]
+    fn whatever_is_edited_a_ready_track_fits_the_player() {
+        let mut ready = 0;
+        ready_after_edits(4000, |t| {
+            ready += 1;
+            let ends = |bar: i32| t.grid.bar(bar) <= t.duration + 0.01;
+            for d in &t.drops {
+                assert!(ends(d.rest.unwrap().1) && ends(d.section.unwrap().1), "{t:?}");
+            }
+            for part in Part::ENDS {
+                assert!(t.range(0, part).is_none_or(|(_, z)| ends(z)), "{t:?}");
+            }
+            assert!(t.drops.is_sorted_by(|a, b| a.section < b.section), "{t:?}");
+        });
+        assert!(ready > 5000, "only {ready}");
     }
 
     #[test]

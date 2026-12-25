@@ -44,7 +44,7 @@ import {
 import { barAt, beats, FLARE_BARS, flareAt, lasts, tempoText } from "./lead-in"
 import mark from "./logo/mark.png"
 import { arrive, calm, face, iris, reorder, turn, watchExits } from "./motion"
-import { allAudio, audioQuery, downloaded } from "./queries"
+import { allAudio, audioQuery, downloaded, loadAudio } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
 import { search } from "./search"
 import { type Action, Session } from "./session"
@@ -314,10 +314,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const session = new Session(
     tracks[0],
     {
-      download: async (t) => {
-        await client.cancelQueries(allAudio)
-        return client.query(audioQuery(t))
-      },
+      download: (t) => loadAudio(client, t, engine.track),
       drop: () => void client.cancelQueries(allAudio),
       ready: (t) => client.getQueryData(audioQuery(t).queryKey) !== undefined,
       coming: () => {

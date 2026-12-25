@@ -162,7 +162,8 @@ test(
           look.main.some((label) => label.startsWith(LABEL[action] ?? "?")) &&
           (look.playing ? look.sound === "running" : true) &&
           (!look.next || text.includes(`Next: ${look.next}`)) &&
-          (action === "play" || text.includes(look.track))
+          // The small player has no room for its name beside the countdown and the next one.
+          (action === "play" || look.next !== "" || text.includes(look.track))
         return { right, look }
       }
       const until = Date.now() + 9000

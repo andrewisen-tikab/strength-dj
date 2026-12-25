@@ -135,6 +135,27 @@ export const Library = z
   )
 export type Library = z.infer<typeof Library>
 
+const Loose = z.object({
+  version: z.literal(2),
+  tracks: z.array(z.unknown()),
+  playlists: z.array(z.unknown()).default([]),
+})
+/** Reads a library without the tracks that are not right, so that one can't stop a workout. */
+export function readLibrary(body: unknown): Library {
+  const whole = Library.safeParse(body)
+  if (whole.success) return whole.data
+  const loose = Loose.safeParse(body)
+  if (!loose.success) throw whole.error
+  const tracks = loose.data.tracks.flatMap((t) => Track.safeParse(t).data ?? [])
+  const ids = new Set(tracks.map((t) => t.id))
+  const playlists = loose.data.playlists.flatMap((p) => {
+    const list = Playlist.safeParse(p).data
+    const left = list?.tracks.filter((id) => ids.has(id)) ?? []
+    return list && left.length > 0 ? [{ ...list, tracks: left }] : []
+  })
+  return Library.parse({ version: 2, tracks, playlists })
+}
+
 export const LEAD_IN = { min: 10, max: 90, step: 5, fallback: 30 } as const
 /** The shortest lead-in, from Start set to the drop, in seconds. */
 export const LeadInTarget = z.number().min(LEAD_IN.min).max(LEAD_IN.max).multipleOf(LEAD_IN.step)

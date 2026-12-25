@@ -7,7 +7,10 @@ import { clock, fakeAudio, FakeContext, reopen, Source, track, twoDrops } from "
 fakeAudio()
 
 const tracks = [0, 1, 2, 3].map((id): Track =>
-  id % 2 ? { ...twoDrops, id, title: `Track ${id}` } : track(id),
+  // Real songs don't end on a bar line.
+  id % 2
+    ? { ...twoDrops, id, title: `Track ${id}`, duration: 301.3 }
+    : { ...track(id), duration: 160.9 },
 )
 /** Each track has its own sample rate, which tells whose sound is heard. */
 const rateOf = (t: Track) => 100 + t.id
@@ -121,8 +124,12 @@ async function useIt(seed: number, presses: number) {
     const [soon, later] = [loud(clock.now + 0.2), loud(clock.now + 0.3)]
     if (engine.mode === "paused") expect(later, say).toHaveLength(0)
     else if (session.playing) {
-      for (const ahead of [0.2, 0.7, 1.5, 3])
+      // Also long after now, since what comes is planned ahead.
+      for (const ahead of [0.2, 0.7, 1.5, 3, 6, 12, 25])
         expect(total(clock.now + ahead), say).toBeGreaterThan(0.2)
+      // Two tracks blend, and are never both loud.
+      for (const ahead of [0.2, 0.7, 1.5, 3])
+        expect(total(clock.now + ahead), say).toBeLessThan(0.95)
       // Tracks blend for a few seconds. After that, one is heard, and it is the one on the screen.
       if (clock.now > started + 6) {
         expect(Math.min(soon.length, later.length), say).toBe(1)
@@ -186,6 +193,13 @@ async function useIt(seed: number, presses: number) {
         const off = (engine.pos(engine.joinAt - 1e-6) / 2 - engine.drop.rest[0]) / 4
         expect(Math.abs(off - Math.round(off)), about()).toBeLessThan(0.01)
         expect(engine.dropAt - clock.now, about()).toBeGreaterThan(least - 0.01)
+        // Until then it goes on, or back to the rest loop, but never on to the start of the track.
+        const rest = engine.drop.rest[0] * 2
+        for (let at = clock.now, before = 0; at < engine.joinAt; at += 0.1) {
+          const now = engine.pos(at)
+          if (now < before) expect(now, about()).toBeGreaterThanOrEqual(rest - 0.01)
+          before = now
+        }
       }
     } else if (chance < 0.78) {
       if (session.opening) return
@@ -198,7 +212,7 @@ async function useIt(seed: number, presses: number) {
       note(`drop ${n + 1}`)
       engine.choose(n)
     } else if (chance < 0.95 && session.playing && !session.waiting && !session.live) {
-      const sec = random() * engine.track.duration * 0.7
+      const sec = random() * engine.track.duration
       note(`seeks to ${sec.toFixed(1)}`)
       engine.seek(sec)
     } else if (picks.pending && !session.opening && !session.live) {

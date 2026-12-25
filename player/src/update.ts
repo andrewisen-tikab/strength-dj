@@ -1,5 +1,5 @@
 // An app on the home screen has no reload button, and a phone can keep it open for days.
-import { Library } from "./schema"
+import { type Library, readLibrary } from "./schema"
 
 const fresh = async (url: string) => {
   const response = await fetch(url, { cache: "no-cache" })
@@ -24,7 +24,7 @@ export async function outdated(library: Library): Promise<boolean> {
     const [page, tracks] = await Promise.all([fresh("./"), fresh("./library.json")])
     if (isOther(await page.text(), name)) return true
     const body: unknown = await tracks.json()
-    return JSON.stringify(Library.parse(body)) !== JSON.stringify(library)
+    return JSON.stringify(readLibrary(body)) !== JSON.stringify(library)
   } catch {
     // No signal. What is here still works, so look again next time.
     return false
