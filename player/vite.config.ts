@@ -19,11 +19,16 @@ const icons = (): Plugin => ({
   },
 })
 
+// The end-to-end tests always use the invented tracks, and keep out of a running dev server's way.
+const demo = process.env["STRENGTH_DJ_DEMO"] === "1"
+const own = !demo && existsSync(join(import.meta.dirname, "music/library.json"))
+
 export default defineConfig({
+  cacheDir: demo ? "node_modules/.vite-demo" : "node_modules/.vite",
   resolve: { tsconfigPaths: true },
   base: "./",
   // Your own tracks once there are any, and the invented ones until then.
-  publicDir: existsSync(join(import.meta.dirname, "music/library.json")) ? "music" : "public",
+  publicDir: own ? "music" : "public",
   plugins: [solid(), tailwindcss(), icons()],
   build: { target: "es2022", modulePreload: false },
 })

@@ -60,6 +60,10 @@ A moment in a **Track** that is meant to coincide with the lift, where a **Drop 
 The part of a **Track** that starts at the **Drop** and repeats until **Start Rest**.
 _Avoid_: Chorus
 
+**Beat Sync**:
+One of two **Tracks** following the tempo and beat of the other, which is the Master. Only the Preparation App has it.
+_Avoid_: Tempo matching, quantize
+
 ### Training
 
 **Start Rest**:

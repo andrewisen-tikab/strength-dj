@@ -4,7 +4,7 @@ The Preparation App: import songs, check their beatgrid, mark the drops, and exp
 
 ## Start it
 
-Build the app once, then open it like any other. It needs a recent Rust and Bun.
+Build the app once, then open it like any other. It needs macOS, Rust 1.100 or later, and Bun 1.5 or later.
 
 ```sh
 prep/scripts/bundle.sh
@@ -60,10 +60,26 @@ said that they're right.
 
 With two players, the keys work on player A, and **Shift with the same key works on player B**: Space, ← →,
 [ ], S, Home and Enter. Drag a track from the list onto the player you want it on. Files from the Finder work too.
-The crossfader sets how much you hear of each. Both are at full volume in the middle, and a click on **A** or **B**
-goes all the way to that player.
+The crossfader on the left sets how much you hear of each. Both are at full volume in the middle, and a click on **A** or **B**
+goes all the way to that player. A double-click puts it back in the middle.
+
+**Beat Sync** makes a player follow the tempo and beat of the other, which becomes the **Master**. Press it again to go back to
+the track's own tempo. The pitch stays the same.
+
+**CUE** goes back to the rest loop. Search forgives typos, so `iorn hous` finds *Iron Hours*.
 
 Drag or scroll sideways on the large waveform to move through the song, and scroll up or down to zoom.
+
+## Test it
+
+```sh
+cargo test
+cargo test --features driver --test app
+```
+
+The first runs the unit tests. The second makes up two songs and takes them from import to export in the real app, in a folder of its own
+and without sound. It needs a built Player: run `bun run build` in `player/` once. More is in
+[docs/agents/testing.md](../docs/agents/testing.md).
 
 ## Where things are kept
 

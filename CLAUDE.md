@@ -16,6 +16,13 @@ The Preparation App lives in `prep/`, in Rust and GPUI. Run `cargo fmt`, `cargo 
 - Search is written in both apps too, and `shared/search.json` is its shared test in the same way.
 - When trying the app from a script, set `STRENGTH_DJ_HOME` to a scratch folder so the user's collection is left alone, and `STRENGTH_DJ_SILENT=1` for no sound.
 
+## Testing
+
+Read `docs/agents/testing.md` before checking a change. It says which checks go with which change, how to drive both apps from a script, and what
+only the user can judge. CI runs the basics, not the end-to-end tests (`bun run e2e`, and `cargo test --features driver --test app`).
+
+The repo is meant to be public: never commit songs, real covers, `.env` or the address of the live site.
+
 ## Agent skills
 
 ### Issue tracker

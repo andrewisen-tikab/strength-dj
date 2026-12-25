@@ -306,6 +306,7 @@ impl Prep {
             }));
         };
         let pos = self.pos(deck);
+        let bpm = format!("{:.2}", track.grid.tempo_at(pos).bpm * self.decks[deck].view.speed);
         row.child(img(self.store.thumb(track.id)).size(px(42.)).rounded(px(4.)).flex_none())
             .child(
                 v_flex()
@@ -322,7 +323,15 @@ impl Prep {
                     .flex_none()
                     .gap_1()
                     .text_base()
-                    .child(div().font_medium().child(clock(pos, true)))
+                    .child(
+                        div()
+                            .id(("time", deck))
+                            .role(Role::Label)
+                            .aria_label(clock(pos, true))
+                            .font_medium()
+                            .child(clock(pos, true))
+                            .test_support(),
+                    )
                     .child(
                         div()
                             .text_color(muted)
@@ -330,9 +339,17 @@ impl Prep {
                     ),
             )
             .child(
-                div().flex_none().min_w(px(92.)).text_right().text_size(px(26.)).font_bold().child(
-                    format!("{:.2}", track.grid.tempo_at(pos).bpm * self.decks[deck].view.speed),
-                ),
+                div()
+                    .id(("tempo", deck))
+                    .role(Role::Label)
+                    .aria_label(format!("{bpm} BPM"))
+                    .flex_none()
+                    .min_w(px(92.))
+                    .text_right()
+                    .text_size(px(26.))
+                    .font_bold()
+                    .child(bpm)
+                    .test_support(),
             )
             .when(self.two, |e| e.child(self.sync_buttons(deck, cx)))
     }

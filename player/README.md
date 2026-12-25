@@ -10,6 +10,7 @@ bun run dev
 | Command                       | What it does                                    |
 | ----------------------------- | ----------------------------------------------- |
 | `bun run verify`              | Format check, lint, type check and tests        |
+| `bun run e2e`                 | Try the whole app in a hidden Chrome            |
 | `bun fmt`                     | Format every file                               |
 | `bun lint --fix`              | Fix lint problems                               |
 | `bun run build`               | Type check and build the static site to `dist/` |

@@ -1,7 +1,9 @@
 # Strength DJ
 
-**Status:** First working versions of the Player in `player/` and the Preparation App in `prep/`. The Player is still to be tested on the iPhone\
-**Last updated:** 2026-12-24
+**Status:** Both apps work and are in use: the Player in `player/` on an iPhone, and the Preparation App in `prep/` on a Mac\
+**Last updated:** 2026-12-25
+
+This is a hobby project for one person, called the user below. Everything here follows from what they need.
 
 Terms in bold are defined in [GLOSSARY.md](GLOSSARY.md).
 
@@ -50,10 +52,10 @@ the original **Build-up**. It is never shorter than the user has asked for.
 A macOS application built with Rust and GPUI
 ([ADR 0001](docs/adr/0001-rust-and-gpui-for-the-preparation-app.md)).
 
-The user experience follows Rekordbox: transport on the left, an overview and a
+The user experience follows Rekordbox: round cue and play buttons on the left, an overview and a
 detailed waveform with grid tools in the middle, the marked parts on the right,
-and the track collection with waveform previews below. See the
-[proposed UI](https://claude.ai/artifact/XkENCphnEhWngj7ueEmGkn) (private link).
+and the track collection with waveform previews below. The waveform shows bass in blue, mids in
+orange and highs in white.
 
 - **Import:** adds the user's own MP3 files and leaves the originals in place.
 - **Beatgrid:** detects the BPM, first beat and **Tempo Changes** as suggestions. The user can nudge
@@ -74,8 +76,9 @@ and the track collection with waveform previews below. See the
   A chorus is found as music that comes back, is among the loudest in the song, and starts with a change.
   This is a first draft for Pop, Rock and HipHop, made with eleven songs and still to be judged by ear.
 - **Marking:** the user marks one or more **Drops**, each with a **Rest Loop**,
-  **Build-up** and **Drop Section**, on a large waveform. The app suggests them according
-  to the **Genre**, and exports a track once the user has checked them. Markers snap to bars, and loops are
+  **Build-up** and **Drop Section**, on a large waveform. The app suggests every **Drop** it finds, according
+  to the **Genre**, and exports a track once the user has checked them. When the app gets better at finding
+  them, it adds the ones it missed to **Tracks** that are still unchecked. Markers snap to bars, and loops are
   whole **Phrases**.
 - **Intro and outro:** the app finds where the first **Verse** starts and where the **Outro**
   does, once for each **Track**. The user can move them.
@@ -83,7 +86,9 @@ and the track collection with waveform previews below. See the
   the full **Lead-in**.
 - **Two players:** loads two tracks side by side to hear how the **Player** will
   switch from one **Track** to the other. Each player has its own keys, and a crossfader
-  sets how much is heard of each. Nothing is saved for the pair.
+  between them sets how much is heard of each. **Beat Sync** makes one follow the tempo and
+  beat of the other. Nothing is saved for the pair.
+- **Search:** forgives typos, missing accents and words in another order, as in the **Player**.
 - **Export:** produces one folder containing the **Player**, the track data and
   copies of the MP3 files. Tracks without a complete **Drop** are left out.
   The user uploads the folder with an FTP program.
@@ -129,9 +134,17 @@ One main button offers a single action at a time:
 
 The user experience follows SoundCloud, without its social features: a searchable
 track list with artwork, title, artist, BPM and length, the user's **Playlists** above it, a floating mini-player,
-and a now-playing view with large artwork and a scrolling waveform that shows the
-marked parts. During a **Lead-in** or set, the whole screen changes color so the
-state and countdown can be read from a distance.
+and a now-playing view with large artwork and a waveform that follows the song and shows the
+marked parts. Search forgives typos, and each **Playlist** has its own. During a **Lead-in** or set,
+the whole screen changes color so the state and countdown can be read from a distance.
+
+The now-playing view opens and closes with a swipe up or down, and a swipe sideways picks the next
+or previous **Track**. A swipe to the right leaves a **Playlist**. Sideways swipes are off during a
+**Lead-in** or set.
+
+Pages, buttons and state changes are animated, playfully but briefly. During the lift the screen moves with the
+beat and the music's bass, mids and highs, with a different flare on every second bar. A phone
+that asks for less motion gets less.
 
 Tapping the waveform jumps to that point, and the **Track** plays on from there.
 Pressing **Start Set** afterwards begins the **Lead-in** at the next **Phrase**
@@ -151,18 +164,9 @@ playing. It still needs a connection to open.
 - Each **Track** downloads fully when picked, so losing signal does not interrupt
   it. Picking a new one needs a connection.
 - Playback must continue in the background and with the phone locked. Safari
-  supports this when the page declares its audio session as playback. It must be
-  verified on the user's iPhone in the first build step.
+  supports this when the page declares its audio session as playback.
 
-## 6. Build order
-
-1. **Rough Player:** one hand-marked **Track**, tested on the iPhone. It must
-   show that loops join seamlessly, that audio continues when locked, and that
-   the **Lead-in** feels right under a bar.
-2. **Preparation App:** import, **Beatgrid**, marking, preview and export.
-3. **Full Player:** track list, search, waveform and the remaining controls.
-
-## 7. Not in version one
+## 6. Not yet
 
 - Password protection. Until it is added, anyone with the URL can download the
   MP3 files.
@@ -170,9 +174,9 @@ playing. It still needs a connection to open.
 - Uploading from the **Preparation App**.
 - Controls on the lock screen or headphones. Whether an iPhone allows them is
   worth testing early.
-- Tempo matching and EQ-aware transitions.
+- Tempo matching and EQ-aware transitions in the **Player**. Only the **Preparation App** has **Beat Sync**.
 
-## 8. Non-goals
+## 7. Non-goals
 
 - Workout logging or training history.
 - Planned workout sessions.
@@ -182,7 +186,7 @@ playing. It still needs a connection to open.
 - Platforms other than the user's Mac and iPhone.
 - A general-purpose DJ performance application.
 
-## 9. Left to implementation
+## 8. Implementation notes
 
 - The export format is version 2 of `library.json`, defined in `player/src/schema.ts`.
   The beatgrid is a list of tempos, and parts are counted in bars from its first
@@ -190,8 +194,9 @@ playing. It still needs a connection to open.
 - The **Preparation App** decodes with macOS's own `afconvert`, plays with `cpal`,
   and detects the **Beatgrid** and the parts with its own code in `prep/src/analyse.rs`,
   `follow.rs`, `parts.rs` and `chorus.rs`.
-- Both apps work out the **Lead-in** themselves, and are tested against the same
-  cases in `shared/lead-in.json`.
+- Both apps work out the **Lead-in** and search themselves, and are tested against the same
+  cases in `shared/lead-in.json` and `shared/search.json`.
+- How everything is tested is in [docs/agents/testing.md](docs/agents/testing.md).
 - Keeping marker positions aligned between the Mac and Safari, since MP3 decoders
   can add different amounts of silence at the start of a file. In a test, the Mac's
   decoder and a Chromium browser were 13 ms apart. Safari is still to be measured.

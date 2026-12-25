@@ -3,6 +3,8 @@ name = "strength-dj"
 description = "Prepares tracks for the Strength DJ Player"
 version = "0.1.0"
 edition = "2024"
+# Older ones cannot build GPUI. This is what it is made and tested with.
+rust-version = "1.100"
 publish = false
 
 [dependencies]
@@ -21,6 +23,11 @@ driver = ["gpui-kit/driver"]
 
 [dev-dependencies]
 tempfile = "3"
+
+# Clicks through the real app. Run it with: cargo test --features driver --test app
+[[test]]
+name = "app"
+required-features = ["driver"]
 
 # Decoding and analysis are far too slow without optimisation.
 [profile.dev]
