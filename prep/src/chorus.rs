@@ -16,6 +16,10 @@ const FIRST: usize = 12;
 /// Where the ranges of pitch that are compared meet, in Hz.
 const EDGES: [f32; 5] = [120., 300., 600., 1200., 2500.];
 const PITCHES: usize = 12;
+/// How much the chords count for where a chorus begins, compared with the sound.
+const CHORDS: f64 = 1.;
+/// How much better a chorus has to begin a bar earlier or later than where it was found.
+const FAR: f64 = 0.05;
 
 /// How each bar of a song sounds.
 struct Bars {
@@ -88,24 +92,26 @@ impl Bars {
         0.6 * chords + 0.4 * (-apart / 1.5).exp()
     }
 
-    /// How much the sound changes at a bar line, and how much louder it gets.
-    fn change(&self, at: usize) -> (f64, f64) {
-        if at < 4 || at + 4 > self.loud.len() {
+    /// How much the sound changes at a bar line, and how much louder it gets, comparing this many
+    /// bars before and after it.
+    fn change(&self, at: usize, width: usize) -> (f64, f64) {
+        if at < width || at + width > self.loud.len() {
             return (0., 0.);
         }
         let ranges = self.sound[at].len();
-        let level = |from: usize, k: usize| self.sound[from..from + 4].iter().map(|s| s[k]).sum();
+        let level =
+            |from: usize, k: usize| self.sound[from..from + width].iter().map(|s| s[k]).sum();
         let sound = |k: usize| -> f64 {
-            let (before, after): (f64, f64) = (level(at - 4, k), level(at, k));
-            (after - before).abs() / 4.
+            let (before, after): (f64, f64) = (level(at - width, k), level(at, k));
+            (after - before).abs() / width as f64
         };
-        let louder = mean(&self.loud[at..at + 4]) - mean(&self.loud[at - 4..at]);
+        let louder = mean(&self.loud[at..at + width]) - mean(&self.loud[at - width..at]);
         ((0..ranges).map(sound).sum::<f64>() / ranges.max(1) as f64, louder)
     }
 
     /// How much like a chorus some bars are, leaving out whether they come back.
     fn lift(&self, at: usize) -> f64 {
-        let (sound, louder) = self.change(at);
+        let (sound, louder) = self.change(at, 4);
         // A quiet verse after a quieter intro changes more than any chorus, so change has a limit.
         2. * mean(&self.loud[at..at + LENGTH]).max(-1.) + sound.min(0.35) + louder.clamp(-0.2, 0.2)
     }
@@ -150,31 +156,76 @@ fn choose(bars: &Bars) -> Vec<usize> {
         }
     }
     let Some((_, mut all)) = best else { return Vec::new() };
+    line_up(bars, &mut all);
     all.sort_unstable();
     settle(bars, all)
 }
 
-/// The same music is as alike a bar early or late, so all of them move to where the most happens.
+/// Moves every chorus to exactly the same point in the music as the first one given. Chords that
+/// sound all through the song are left out, since they fit everywhere.
+fn line_up(bars: &Bars, all: &mut [usize]) {
+    let count = bars.chords.len();
+    let usual: Vec<f64> = (0..bars.chords.first().map_or(0, Vec::len))
+        .map(|i| bars.chords.iter().map(|c| c[i]).sum::<f64>() / count as f64)
+        .collect();
+    let own = |bar: usize| unit(bars.chords[bar].iter().zip(&usual).map(|(c, u)| c - u).collect());
+    let own: Vec<Vec<f64>> = (0..count).map(own).collect();
+    let Some((first, others)) = all.split_first_mut() else { return };
+    for other in others {
+        let same = |at: usize| -> f64 {
+            let each = (0..LENGTH).map(|i| own[*first + i].iter().zip(&own[at + i]));
+            each.map(|bar| bar.map(|(a, b)| a * b).sum::<f64>()).sum()
+        };
+        let near = other.saturating_sub(2).max(FIRST)..=(*other + 2).min(count - LENGTH);
+        *other = near.max_by(|a, b| same(*a).total_cmp(&same(*b))).unwrap_or(*other);
+    }
+}
+
+/// The same music is as alike a bar early or late, so all of them may move a bar to where the chorus begins:
+/// where the sound of whole phrases changes, and chords start that come back four bars later.
+/// Getting louder says little, since the drums do that already in the bar before.
 fn settle(bars: &Bars, all: Vec<usize>) -> Vec<usize> {
     let moved = |by: isize| -> Vec<usize> {
         all.iter()
             .filter_map(|at| at.checked_add_signed(by))
-            .filter(|at| *at >= 4 && at + 4 <= bars.loud.len())
+            .filter(|at| *at >= LENGTH && at + LENGTH <= bars.loud.len())
             .collect()
     };
-    let happens = |by: isize| {
-        let each: Vec<f64> = moved(by)
-            .into_iter()
-            .map(|at| {
-                let (sound, louder) = bars.change(at);
-                let step = (bars.loud[at] - bars.loud[at - 1]).clamp(-0.5, 0.5);
-                sound + louder + step
-            })
-            .collect();
-        mean(&each) - 0.05 * by.unsigned_abs() as f64
+    let begins = |at: usize| {
+        let chords = (at..at + 4).map(|bar| {
+            bars.chords[bar].iter().zip(&bars.chords[bar + 4]).map(|(a, b)| a * b).sum::<f64>()
+        });
+        bars.change(at, LENGTH).0 + CHORDS * chords.sum::<f64>() / 4.
     };
-    let by = (-2..=2).max_by(|a, b| happens(*a).total_cmp(&happens(*b))).unwrap_or(0);
+    let score = |by: isize| {
+        let each: Vec<f64> = moved(by).into_iter().map(begins).collect();
+        mean(&each) - FAR * by.unsigned_abs() as f64
+    };
+    let by = (-1..=1).max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap_or(0);
     moved(by)
+}
+
+/// How much the note of the bass changes on each of the four beats of a bar, from the first beat
+/// given. It nearly always changes where a bar starts, while drums can mislead.
+pub fn bass_changes(mono: &[f32], beats: &[f64]) -> [f64; 4] {
+    let low = Low::new(mono, 45. ..220.);
+    let notes: Vec<Vec<f64>> =
+        beats.windows(2).map(|b| low.notes(b[0], b[1] - b[0]).to_vec()).collect();
+    let mut sums = [0.; 4];
+    for width in [1, 2] {
+        let sum = |from: usize| {
+            let part = &notes[from..from + width];
+            unit((0..PITCHES).map(|p| part.iter().map(|n| n[p]).sum()).collect())
+        };
+        let mut each = [0.; 4];
+        for at in width..(notes.len() + 1).saturating_sub(width) {
+            let (before, after) = (sum(at - width), sum(at));
+            each[at % 4] += 1. - before.iter().zip(&after).map(|(a, b)| a * b).sum::<f64>();
+        }
+        let bars = (notes.len() / 4).max(1) as f64;
+        (0..4).for_each(|i| sums[i] += each[i] / bars);
+    }
+    sums
 }
 
 fn mean(all: &[f64]) -> f64 {
@@ -193,36 +244,55 @@ const WINDOW: usize = 4096;
 
 /// How strong each of the twelve notes is over time, whatever octave it is in.
 fn notes(mono: &[f32]) -> Vec<[f64; PITCHES]> {
-    const LESS: usize = 4;
-    let rate = f64::from(RATE) / LESS as f64;
-    let low = band(mono, None, Some(2500.));
-    let low: Vec<f64> = low.chunks(LESS).map(|c| f64::from(c[0])).collect();
-    let pitch = |i: usize| {
-        let hz = i as f64 * rate / WINDOW as f64;
-        let note = (12. * (hz / 440.).log2()).round() as i32;
-        (80. ..2000.).contains(&hz).then(|| note.rem_euclid(PITCHES as i32) as usize)
-    };
-    let pitches: Vec<Option<usize>> =
-        (0..WINDOW / 2).map(|i| if i == 0 { None } else { pitch(i) }).collect();
-    let round: Vec<f64> =
-        (0..WINDOW).map(|i| 0.5 - 0.5 * (TAU * i as f64 / WINDOW as f64).cos()).collect();
-    let count = (low.len() as f64 / rate * NOTES) as usize;
-    (0..count)
-        .map(|n| {
-            let from = (n as f64 / NOTES * rate) as usize;
-            let mut re: Vec<f64> =
-                (0..WINDOW).map(|i| low.get(from + i).unwrap_or(&0.) * round[i]).collect();
-            let mut im = vec![0.; WINDOW];
-            transform(&mut re, &mut im);
-            let mut sum = [0.; PITCHES];
-            for (i, pitch) in pitches.iter().enumerate() {
-                if let Some(pitch) = pitch {
-                    sum[*pitch] += re[i] * re[i] + im[i] * im[i];
-                }
+    let low = Low::new(mono, 80. ..2000.);
+    let count = (low.samples.len() as f64 / low.rate * NOTES) as usize;
+    let window = WINDOW as f64 / low.rate;
+    (0..count).map(|n| low.notes(n as f64 / NOTES, window)).collect()
+}
+
+/// The lower part of the sound, for hearing which notes are played.
+struct Low {
+    samples: Vec<f64>,
+    rate: f64,
+    /// The note of each frequency, for those that count.
+    pitches: Vec<Option<usize>>,
+}
+
+impl Low {
+    fn new(mono: &[f32], range: std::ops::Range<f64>) -> Self {
+        const LESS: usize = 4;
+        let rate = f64::from(RATE) / LESS as f64;
+        let low = band(mono, None, Some(2500.));
+        let pitch = |i: usize| {
+            let hz = i as f64 * rate / WINDOW as f64;
+            let note = (12. * (hz / 440.).log2()).round() as i32;
+            range.contains(&hz).then(|| note.rem_euclid(PITCHES as i32) as usize)
+        };
+        Self {
+            samples: low.chunks(LESS).map(|c| f64::from(c[0])).collect(),
+            rate,
+            pitches: (0..WINDOW / 2).map(|i| if i == 0 { None } else { pitch(i) }).collect(),
+        }
+    }
+
+    /// The notes from a moment on, in seconds.
+    fn notes(&self, from: f64, length: f64) -> [f64; PITCHES] {
+        let from = (from.max(0.) * self.rate) as usize;
+        let count = ((length * self.rate).round() as usize).clamp(1, WINDOW);
+        let round = |i: usize| 0.5 - 0.5 * (TAU * i as f64 / count as f64).cos();
+        let sample = |i: usize| self.samples.get(from + i).unwrap_or(&0.) * round(i);
+        let mut re: Vec<f64> =
+            (0..WINDOW).map(|i| if i < count { sample(i) } else { 0. }).collect();
+        let mut im = vec![0.; WINDOW];
+        transform(&mut re, &mut im);
+        let mut sum = [0.; PITCHES];
+        for (i, pitch) in self.pitches.iter().enumerate() {
+            if let Some(pitch) = pitch {
+                sum[*pitch] += re[i] * re[i] + im[i] * im[i];
             }
-            sum.map(f64::sqrt)
-        })
-        .collect()
+        }
+        sum.map(f64::sqrt)
+    }
 }
 
 /// A Fourier transform in place, for lengths that are a power of two.
@@ -279,13 +349,41 @@ mod tests {
     }
 
     #[test]
+    fn is_not_misled_by_a_loud_bar_before_the_chorus() {
+        let (verse, fill, chorus) = ((15, 0, -0.4), (1, 7, 0.), (8, 3, 0.));
+        let song =
+            song(&[(8, 1, -0.9), verse, fill, chorus, verse, fill, chorus, verse, fill, chorus]);
+        assert_eq!(choose(&song), [24, 48, 72]);
+    }
+
+    #[test]
+    fn lines_up_the_same_music() {
+        let bars = song(&[(16, 0, 0.), (8, 3, 0.), (16, 0, 0.), (8, 3, 0.), (8, 6, 0.)]);
+        let mut all = [16, 42];
+        line_up(&bars, &mut all);
+        assert_eq!(all, [16, 40]);
+    }
+
+    fn tone(hz: f64, count: u32) -> Vec<f32> {
+        let at = |i: u32| (TAU * hz * f64::from(i) / f64::from(RATE)).sin() as f32 * 0.5;
+        (0..count).map(at).collect()
+    }
+
+    #[test]
+    fn hears_where_the_bass_changes() {
+        // Half a second a beat, and another bass note on every third beat of four.
+        let notes = [65.4, 87.3, 98., 110.];
+        let bass: Vec<f32> =
+            (0..64).flat_map(|beat: usize| tone(notes[(beat + 2) / 4 % 4], RATE / 2)).collect();
+        let beats: Vec<f64> = (0..=64).map(|b| f64::from(b) / 2.).collect();
+        let found = bass_changes(&bass, &beats);
+        assert!((0..4).all(|i| i == 2 || found[i] < found[2] / 2.), "{found:?}");
+    }
+
+    #[test]
     fn hears_which_note_is_played() {
-        let tone = |hz: f64| -> Vec<f32> {
-            let at = |i: u32| (TAU * hz * f64::from(i) / f64::from(RATE)).sin() as f32 * 0.5;
-            (0..RATE * 2).map(at).collect()
-        };
         for (hz, note) in [(440., 0), (880., 0), (261.63, 3)] {
-            let heard = notes(&tone(hz))[5];
+            let heard = notes(&tone(hz, RATE * 2))[5];
             let top = (0..PITCHES).max_by(|a, b| heard[*a].total_cmp(&heard[*b]));
             assert_eq!(top, Some(note), "{hz}");
         }

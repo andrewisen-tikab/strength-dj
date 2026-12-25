@@ -1,5 +1,6 @@
 //! Works out a track's waveform and beatgrid. The grid is a suggestion for the user to check.
 use crate::{
+    chorus::bass_changes,
     decode::{Audio, RATE},
     follow,
     grid::{Grid, Tempo},
@@ -217,8 +218,12 @@ fn steady(mono: &[f32], fastest: f64) -> Option<Grid> {
     let bpm = hits.tempo(main.from, main.to, rough);
     let beat = main.from + hits.phase(main.from, main.to, bpm).0 + EARLY;
     // Counted from the start, where the file is cut right before a bar.
-    let beat = beat.rem_euclid(60. / bpm);
-    Some(Grid::steady(bpm, Loudness::new(mono).downbeat(beat, seconds, 60. / bpm)))
+    let length = 60. / bpm;
+    let line = Loudness::new(mono).downbeat(beat.rem_euclid(length), seconds, length);
+    let beats: Vec<f64> =
+        (0..).map(|i| line + f64::from(i) * length).take_while(|t| *t < seconds).collect();
+    let first = (line + first_of_bar(mono, &beats, 1.25) as f64 * length).rem_euclid(4. * length);
+    Some(Grid::steady(bpm, first))
 }
 
 /// For a band without a click, whose tempo drifts all the time.
@@ -237,9 +242,17 @@ fn live(mono: &[f32]) -> Option<Grid> {
     let off = near.iter().map(|(t, w)| t * w).sum::<f64>() / whole.max(1e-9);
     beats.iter_mut().for_each(|b| *b += off);
     beats.retain(|b| *b >= 0.);
-    let first = Loudness::new(mono).first_of_bar(&beats);
+    let first = first_of_bar(mono, &beats, 1.);
     let bars: Vec<f64> = beats.into_iter().skip(first).step_by(4).collect();
     follow::grid(&bars)
+}
+
+/// Which of the first four beats starts a bar. Another one than the first has to be this many times
+/// clearer.
+fn first_of_bar(mono: &[f32], beats: &[f64], clearer: f64) -> usize {
+    let changes = bass_changes(mono, beats);
+    let best = (0..4).max_by(|a, b| changes[*a].total_cmp(&changes[*b])).unwrap_or(0);
+    if changes[best] > changes[0] * clearer + 0.02 { best } else { 0 }
 }
 
 /// How sharply the sound grows at each moment, over four ranges of pitch.
@@ -552,30 +565,6 @@ impl Loudness {
         let total = |i: usize| changes[i] + 0.5 * opens[i] + cut(i);
         let best = (0..8).max_by(|a, b| total(*a).total_cmp(&total(*b))).unwrap_or(0);
         beat + best as f64 * beat_sec / 2.
-    }
-
-    /// Which of the first four beats starts a bar, when the beats are not evenly apart.
-    fn first_of_bar(&self, beats: &[f64]) -> usize {
-        let change: Vec<f64> = (0..beats.len())
-            .map(|i| {
-                let Some((from, to)) = i.checked_sub(4).zip(beats.get(i + 4)) else { return 0. };
-                [&self.low, &self.middle, &self.high]
-                    .iter()
-                    .map(|p| {
-                        let level = |a: f64, z: f64| (Self::level(p, a, z).powi(2) + 1e-5).ln();
-                        (level(beats[i], *to) - level(beats[from], beats[i])).abs()
-                    })
-                    .sum()
-            })
-            .collect();
-        let mut sums = [0.; 4];
-        for (i, change_here) in change.iter().enumerate() {
-            let around = &change[i.saturating_sub(3)..(i + 4).min(change.len())];
-            if around.iter().all(|c| c <= change_here) {
-                sums[i % 4] += change_here;
-            }
-        }
-        (0..4).max_by(|a, b| sums[*a].total_cmp(&sums[*b])).unwrap_or(0)
     }
 
     /// Instruments come and go at the start of a bar. For each half beat of the bar, how much the
