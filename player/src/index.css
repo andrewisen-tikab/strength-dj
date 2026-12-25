@@ -385,8 +385,8 @@ button[data-size="action"]:active:not(:disabled) {
  * The flares, one on every second bar. --beat-time is how long a beat lasts, so that they keep to
  * the music, and --missed how much of a flare has been heard by its first frame.
  */
-/* Every letter turns around on its own beat. */
-.spin {
+/* Letters. Each turns around on its own beat, */
+.flare-spin {
   animation: spin-letter var(--beat-time) calc(var(--nth) * var(--beat-time) - var(--missed))
     var(--ease-out) backwards;
 }
@@ -398,14 +398,165 @@ button[data-size="action"]:active:not(:disabled) {
     transform: perspective(3em) rotateY(0deg);
   }
 }
-/* Orange on black opens on the bar line, and is shut again by the next one. */
+/* goes head over heels, */
+.flare-tumble {
+  animation: tumble calc(1.5 * var(--beat-time))
+    calc(var(--nth) * var(--beat-time) / 2 - var(--missed)) var(--ease-out) backwards;
+}
+@keyframes tumble {
+  from {
+    transform: perspective(3em) rotateX(calc(var(--way) * 360deg));
+  }
+  to {
+    transform: perspective(3em) rotateX(0deg);
+  }
+}
+/* rolls around in place, */
+.flare-cartwheel {
+  animation: cartwheel calc(1.5 * var(--beat-time))
+    calc(var(--nth) * var(--beat-time) / 2 - var(--missed)) var(--ease-spring) backwards;
+}
+@keyframes cartwheel {
+  from {
+    transform: rotate(calc(var(--way) * -360deg));
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+/* takes a leap on its own beat, */
+.flare-leap {
+  animation: leap var(--beat-time) calc(var(--nth) * var(--beat-time) - var(--missed));
+}
+@keyframes leap {
+  from {
+    transform: none;
+    animation-timing-function: cubic-bezier(0.1, 0.7, 0.4, 1);
+  }
+  45% {
+    transform: translateY(-62%) rotate(calc(var(--way) * 14deg));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  85% {
+    transform: scale(1.08, 0.86) translateY(8%);
+  }
+  to {
+    transform: none;
+  }
+}
+/* is thrown to its own side and pulled back, */
+.flare-scatter {
+  animation: scatter calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes scatter {
+  from {
+    transform: none;
+    animation-timing-function: var(--ease-spring);
+  }
+  25%,
+  60% {
+    transform: translate(calc((var(--nth) - 1.5) * 0.14em), calc(var(--odd) * var(--way) * 0.42em))
+      rotate(calc(var(--odd) * var(--way) * 22deg));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  75%,
+  to {
+    transform: none;
+  }
+}
+/* or drops out of the picture and comes back in from the other end. */
+.flare-fall {
+  animation: fall-through calc(2 * var(--beat-time))
+    calc(var(--nth) * var(--beat-time) / 2 - var(--missed));
+}
+@keyframes fall-through {
+  from {
+    transform: none;
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+  49.9% {
+    transform: translateY(calc(var(--way) * 100cqh));
+    animation-timing-function: step-end;
+  }
+  50% {
+    transform: translateY(calc(var(--way) * -100cqh));
+    animation-timing-function: var(--ease-spring);
+  }
+  to {
+    transform: none;
+  }
+}
+/* The whole word. It comes down on the first beat and the third, tilted either way, */
+.flare-slam-twice {
+  animation: slam-twice calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes slam-twice {
+  from {
+    transform: scale(1.7) rotate(calc(var(--way) * -9deg));
+    animation-timing-function: var(--ease-spring);
+  }
+  25%,
+  49.9% {
+    transform: none;
+    animation-timing-function: step-end;
+  }
+  50% {
+    transform: scale(1.7) rotate(calc(var(--way) * 9deg));
+    animation-timing-function: var(--ease-spring);
+  }
+  75%,
+  to {
+    transform: none;
+  }
+}
+/* does a rep: down for two beats, and up on the third, */
+.flare-rep {
+  transform-origin: bottom;
+  animation: rep calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes rep {
+  from {
+    transform: none;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.3, 1);
+  }
+  50% {
+    transform: scale(1.12, 0.4);
+    animation-timing-function: cubic-bezier(0.1, 0.8, 0.3, 1);
+  }
+  65% {
+    transform: scale(0.94, 1.4);
+    animation-timing-function: var(--ease-spring);
+  }
+  to {
+    transform: none;
+  }
+}
+/* or rocks from side to side with the beat. */
+.flare-sway {
+  animation: sway calc(4 * var(--beat-time)) calc(-1 * var(--missed)) ease-in-out;
+}
+@keyframes sway {
+  from,
+  to {
+    transform: none;
+  }
+  12.5%,
+  62.5% {
+    transform: rotate(calc(var(--way) * 10deg));
+  }
+  37.5%,
+  87.5% {
+    transform: rotate(calc(var(--way) * -10deg));
+  }
+}
+/* Orange on black opens on the bar line, and is shut again by the next one: as a circle, */
 .inverse {
   clip-path: circle(0 at 50% var(--at));
 }
-.open {
-  animation: open calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+.flare-circle {
+  animation: circle calc(4 * var(--beat-time)) calc(-1 * var(--missed));
 }
-@keyframes open {
+@keyframes circle {
   from {
     clip-path: circle(0 at 50% var(--at));
     animation-timing-function: var(--ease-out);
@@ -419,9 +570,45 @@ button[data-size="action"]:active:not(:disabled) {
     clip-path: circle(0 at 50% var(--at));
   }
 }
-/* More of the word stack up above and below, and fold back in. */
-.echo {
+/* straight across, in at one side and out at the other, */
+.flare-wipe {
+  animation: wipe calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes wipe {
+  from {
+    clip-path: inset(0 calc(50% + var(--way) * 50%) 0 calc(50% - var(--way) * 50%));
+    animation-timing-function: var(--ease-out);
+  }
+  25%,
+  75% {
+    clip-path: inset(0 0% 0 0%);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  to {
+    clip-path: inset(0 calc(50% - var(--way) * 50%) 0 calc(50% + var(--way) * 50%));
+  }
+}
+/* or from a slit, which lies down or stands up. */
+.flare-split {
+  animation: split calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes split {
+  from,
+  to {
+    clip-path: inset(calc(25% + var(--way) * 25%) calc(25% - var(--way) * 25%));
+    animation-timing-function: var(--ease-out);
+  }
+  25%,
+  75% {
+    clip-path: inset(0% 0%);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+}
+/* Copies of the word, which spring out and fold back in: in a leaning stack, */
+.copy {
   opacity: 0;
+}
+.flare-echo {
   animation: echo calc(4 * var(--beat-time)) calc(-1 * var(--missed));
 }
 @keyframes echo {
@@ -432,7 +619,7 @@ button[data-size="action"]:active:not(:disabled) {
   }
   25%,
   75% {
-    transform: translateY(calc(var(--way) * var(--step) * 82%));
+    transform: translate(calc(var(--way) * var(--step) * 14%), calc(var(--step) * 82%));
     opacity: calc(0.6 - 0.22 * var(--far));
     animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
   }
@@ -441,8 +628,29 @@ button[data-size="action"]:active:not(:disabled) {
     opacity: 0;
   }
 }
+/* or ever larger, twisting towards you. */
+.flare-tunnel {
+  animation: tunnel calc(4 * var(--beat-time)) calc(-1 * var(--missed));
+}
+@keyframes tunnel {
+  from {
+    transform: none;
+    opacity: 0.4;
+    animation-timing-function: var(--ease-spring);
+  }
+  25%,
+  75% {
+    transform: scale(calc(1 + 0.5 * var(--far))) rotate(calc(var(--way) * var(--far) * 9deg));
+    opacity: calc(0.4 - 0.1 * var(--far));
+    animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.4);
+  }
+  to {
+    transform: none;
+    opacity: 0;
+  }
+}
 /* The word goes up like the bar: every letter from below, stretched, and a little too high. */
-.hoist {
+.flare-hoist {
   transform-origin: bottom;
   animation: hoist 0.6s calc(var(--nth) * 45ms - var(--missed, 0s)) var(--ease-spring) backwards;
 }
