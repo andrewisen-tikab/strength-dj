@@ -17,15 +17,29 @@ for its next drop.
 **The Player** in [`player/`](player/) is a web app for the phone. It has a track list, playlists, search
 and one big button. It is made with Solid, Tailwind and Bun, and needs no server besides one for files.
 
-![The Player: the track list, a song in its rest loop, and the screen during a lift](docs/images/player.png)
+<p align="center">
+  <img src="docs/images/player-video.webp" width="300" alt="Video of the Player: a song is picked and rests, Start set begins a countdown, the screen turns orange for the lift, and Start rest goes back to a loop">
+</p>
+
+The middle of the 30-second countdown is cut out of the video.
+
+![The Player: the track list, a song in its rest loop, the countdown and the lift](docs/images/player.png)
 
 **The Preparation App** in [`prep/`](prep/) is a Mac app inspired by rekordbox. It finds the beat and suggests
 where each song's rest loop, build-up and drop are. You check them by ear, and export a folder
 for the phone. It is made with Rust and GPUI.
 
-![The Preparation App with two players in sync](docs/images/mac.png)
+![Video of the Preparation App: a song's parts, two players in beat sync, a switch between them, and a search with a typo](docs/images/mac-video.webp)
 
-The songs, artists and covers in these pictures are made up.
+**Check the parts.** Every drop has a rest loop, build-up and drop section on the waveform.
+
+![The Preparation App with the parts of a song marked on its waveform](docs/images/mac-parts.png)
+
+**Hear two songs together.** Beat Sync keeps them in time, and Switch fades from one to the other as the phone does.
+
+![The Preparation App with two players in beat sync](docs/images/mac-two-players.png)
+
+The songs, artists and covers shown here are made up. The videos have no sound.
 
 ## Try it
 
