@@ -71,7 +71,7 @@ The user's signal that a lift is coming, which begins the **Lead-in** of the cur
 _Avoid_: Play, go
 
 **Lead-in**:
-The music between **Start Set** and the **Drop**: the **Rest Loop** up to the next **Phrase** boundary, then the **Build-up**.
+The music between **Start Set** and the **Drop**: the **Rest Loop** for as many **Phrases** as it takes to last long enough, then the **Build-up**.
 _Avoid_: Countdown, intro, Lift Sequence
 
 **Cancel**:

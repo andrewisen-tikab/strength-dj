@@ -54,8 +54,9 @@ pub struct Collection {
     pub tracks: Vec<Track>,
     #[serde(default)]
     pub playlists: Vec<Playlist>,
-    /// The longest build-up to play, in seconds, as in the Player.
-    pub longest: f64,
+    /// The shortest lead-in, in seconds, as in the Player. It used to limit the build-up instead.
+    #[serde(alias = "longest")]
+    pub least: f64,
     pub export_to: PathBuf,
 }
 
@@ -66,7 +67,7 @@ impl Default for Collection {
             version: VERSION,
             tracks: Vec::new(),
             playlists: Vec::new(),
-            longest: 30.,
+            least: 30.,
             export_to: home.join("Music/Strength DJ export"),
         }
     }

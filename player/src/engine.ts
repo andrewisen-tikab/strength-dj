@@ -35,6 +35,8 @@ export class Engine {
   private ctx: AudioContext | undefined
   private audio: AudioBuffer | undefined
   private a: Voice | undefined
+  /** What plays until `a` takes over, when a lead-in goes back to the rest loop. */
+  private out: Voice | undefined
   private b: Voice | undefined
   private timer = 0
   private interrupted = false
@@ -140,8 +142,15 @@ export class Engine {
     v.src.stop(from + fade + 0.02)
   }
 
-  /** Silences the build-up if it has been scheduled but not heard yet. */
+  /** Silences what has been scheduled but not heard yet. */
   private dropUnheard() {
+    if (this.out) {
+      if (this.a && this.a.at > this.now) {
+        this.a.src.stop()
+        this.a = this.out
+      }
+      this.out = undefined
+    }
     if (this.b && this.b.at > this.now) {
       this.b.src.stop()
       this.b = undefined
@@ -164,6 +173,7 @@ export class Engine {
   /** Position in the track, in seconds, as heard now. */
   pos(at = this.now) {
     if (this.b && at >= this.b.at) return this.where(this.b, at)
+    if (this.out && this.a && at < this.a.at) return this.where(this.out, at)
     if (this.a) return this.where(this.a, at)
     return this.span(this.drop.rest)[0]
   }
@@ -173,7 +183,7 @@ export class Engine {
     clearTimeout(this.timer)
     this.end(this.a, at, fade)
     this.end(this.b, at, fade)
-    this.b = undefined
+    this.out = this.b = undefined
     const loop = this.span(this.drop.rest)
     this.a = this.voice(at, from ?? loop[0], loop, fade)
     this.mode = "rest"
@@ -206,6 +216,13 @@ export class Engine {
     this.joinAt = this.now + plan.join
     this.dropAt = this.now + plan.drop
     if (this.mode === "free") this.a.src.loop = false
+    if (plan.back !== undefined) {
+      const at = this.now + plan.back
+      const loop = this.span(this.drop.rest)
+      this.end(this.a, at)
+      this.out = this.a
+      this.a = this.voice(at, loop[0], loop)
+    }
     this.end(this.a, this.joinAt)
     const from = barAt(this.track, this.drop.build[0] + plan.skip)
     this.b = this.voice(this.joinAt, from, this.span(this.drop.section))
@@ -299,6 +316,7 @@ export class Engine {
   pause() {
     this.interrupted = false
     clearTimeout(this.timer)
+    this.dropUnheard()
     this.end(this.a, this.now, 0.08)
     this.end(this.b, this.now, 0.08)
     this.a = this.b = undefined

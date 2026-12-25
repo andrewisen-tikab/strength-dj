@@ -69,40 +69,54 @@ export type Plan = {
   join: number
   /** Seconds until the drop. */
   drop: number
-  /** Bars of the build-up left out, when it is longer than the target. */
+  /** Bars of the build-up left out, when all of it would make the lead-in longer than needed. */
   skip: number
+  /** Seconds until the rest loop starts over, for a track that has played on past it. */
+  back?: number
 }
 
 /** Too close to a phrase line to schedule a join on it. */
 const TOO_SOON = 0.15
 
 /**
- * Leaves the rest loop on the next phrase line, so that Start set is heard almost at once.
- * `position` is in seconds in the track. Phrases count from the start of the rest loop, which
- * starts over at its end if `looping`.
- * `longest` only matters for a build-up that lasts longer, which is entered partway.
+ * Rests on in whole phrases until the lead-in lasts at least `least` seconds, and then goes into the
+ * build-up. `position` is in seconds in the track. Phrases count from the start of the rest loop,
+ * which starts over at its end if `looping`. A track that plays on past it goes back to it only when
+ * there is time to fill.
+ * A build-up that is longer than needed is entered partway, though never too late.
  */
 export function planLeadIn(
   track: Gridded,
   { rest, build }: { rest: Bars; build: Bars },
   position: number,
-  longest: number,
+  least: number,
   looping: boolean,
 ): Plan {
-  const line = lineFrom(barOf(track, position), BARS_PER_PHRASE, rest[0])
+  let line = lineFrom(barOf(track, position), BARS_PER_PHRASE, rest[0])
   let join = Math.max(0, barAt(track, line) - position)
+  const restOn = () => {
+    join += lasts(track, [line, line + BARS_PER_PHRASE])
+    line += BARS_PER_PHRASE
+  }
   if (join < TOO_SOON) {
-    const from = looping && line >= rest[1] ? rest[0] : line
-    join += lasts(track, [from, from + BARS_PER_PHRASE])
+    if (looping && line >= rest[1]) line = rest[0]
+    restOn()
   }
-  // Whole phrases before the drop, so that the build-up still starts on a phrase line.
+  const enough = (from: number) => join + lasts(track, [from, build[1]]) >= least - HAIR
   let from = build[0]
-  if (lasts(track, build) > longest) {
-    from = lineFrom(build[0], BARS_PER_PHRASE, build[1])
-    while (from + BARS_PER_PHRASE < build[1] && lasts(track, [from, build[1]]) > longest)
-      from += BARS_PER_PHRASE
-    // Shorter than a phrase, so there is no line to enter it on.
-    if (from >= build[1]) from = build[0]
+  let back: number | undefined
+  if (enough(from)) {
+    // Whole phrases before the drop, so that the build-up still starts on a phrase line.
+    let later = lineFrom(build[0], BARS_PER_PHRASE, build[1])
+    for (; later < build[1] && enough(later); later += BARS_PER_PHRASE) from = later
   }
-  return { join, drop: join + lasts(track, [from, build[1]]), skip: from - build[0] }
+  while (!enough(from)) {
+    if (line >= rest[1]) {
+      if (!looping) back ??= join
+      line = rest[0]
+    }
+    restOn()
+  }
+  const plan = { join, drop: join + lasts(track, [from, build[1]]), skip: from - build[0] }
+  return back === undefined ? plan : { ...plan, back }
 }

@@ -39,11 +39,12 @@ const shared = z
         rest: BarsSchema,
         build: BarsSchema,
         position: z.number(),
-        longest: z.number(),
+        least: z.number(),
         looping: z.boolean(),
         join: z.number(),
         drop: z.number(),
         skip: z.number(),
+        back: z.number().optional(),
       }),
     ),
     entries: z.array(
@@ -68,48 +69,40 @@ const on = (name: string): Gridded => {
 describe("planLeadIn", () => {
   // The Mac app is checked against the same cases, so its preview matches this app.
   test.each(shared.plans)("$name", (plan) => {
-    const { join, drop, skip } = planLeadIn(
+    const { join, drop, skip, back } = planLeadIn(
       on(plan.track),
       plan,
       plan.position,
-      plan.longest,
+      plan.least,
       plan.looping,
     )
     expect(join).toBeCloseTo(plan.join)
     expect(drop).toBeCloseTo(plan.drop)
     expect(skip).toBe(plan.skip)
+    if (plan.back === undefined) expect(back).toBeUndefined()
+    else expect(back).toBeCloseTo(plan.back)
   })
 
-  test("always joins on a phrase line, within one phrase", () => {
+  test("is never shorter than asked for, nor much longer", () => {
     for (const track of [steady(122), steady(140), varied])
       for (const bars of [2, 4, 6, 8, 16])
-        for (let longest = 10; longest <= 90; longest += 5)
-          for (let at = barAt(track, 8); at < barAt(track, 24); at += 0.37) {
-            const build: Bars = [40 - bars, 40]
-            const plan = planLeadIn(track, { rest: [8, 24], build }, at, longest, false)
-            const line = barOf(track, at + plan.join) / 4
-            expect(Math.abs(line - Math.round(line))).toBeLessThan(1e-6)
-            expect(plan.join).toBeGreaterThanOrEqual(0.15)
-            expect(plan.join).toBeLessThanOrEqual(10 + 0.15)
-            // From where it is entered, the build-up lasts exactly until the drop.
-            const entered = barAt(track, build[0] + plan.skip)
-            expect(plan.drop - plan.join).toBeCloseTo(barAt(track, 40) - entered)
-            if (bars > 4) expect(plan.drop - plan.join).toBeLessThanOrEqual(longest + 1e-6)
-          }
-  })
-
-  test("times the rest loop and the build-up at their own tempos", () => {
-    // Resting at 120 BPM, then a build-up at 160.
-    const plan = planLeadIn(varied, { rest: [0, 16], build: [32, 40] }, 0.5 + 5, 30, true)
-    expect(plan).toEqual({ join: 3, drop: 3 + 8 * 1.5, skip: 0 })
-  })
-
-  test("starts the rest loop over at its own tempo when it is about to end", () => {
-    const late = barAt(varied, 16) - 0.1
-    const at = { rest: [0, 16], build: [32, 40] } as const
-    // Four more bars: of 2 s if the loop starts over, of 2.5 s if the track plays on.
-    expect(planLeadIn(varied, at, late, 30, true).join).toBeCloseTo(8.1)
-    expect(planLeadIn(varied, at, late, 30, false).join).toBeCloseTo(10.1)
+        for (const looping of [true, false])
+          for (let least = 10; least <= 90; least += 5)
+            for (let at = barAt(track, 4); at < barAt(track, looping ? 24 : 36); at += 0.37) {
+              const build: Bars = [40 - bars, 40]
+              const plan = planLeadIn(track, { rest: [8, 24], build }, at, least, looping)
+              expect(plan.drop).toBeGreaterThanOrEqual(least - 1e-6)
+              // A phrase is 10 s at most, and one of the build-up is always played.
+              expect(plan.drop).toBeLessThanOrEqual(Math.max(least + 10, 20.15) + 1e-6)
+              expect(plan.join).toBeGreaterThanOrEqual(0.15)
+              // From where it is entered, the build-up lasts exactly until the drop.
+              const entered = barAt(track, build[0] + plan.skip)
+              expect(plan.drop - plan.join).toBeCloseTo(barAt(track, 40) - entered)
+              // Whole phrases follow the first line, wherever they are played.
+              if (track.grid.length > 1) continue
+              const line = barOf(track, at + plan.join) / 4
+              expect(Math.abs(line - Math.round(line))).toBeLessThan(1e-6)
+            }
   })
 })
 

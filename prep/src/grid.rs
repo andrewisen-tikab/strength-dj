@@ -195,42 +195,50 @@ pub struct Plan {
     pub join: f64,
     /// Seconds until the drop.
     pub drop: f64,
-    /// Bars of the build-up left out, when it is longer than the target.
+    /// Bars of the build-up left out, when all of it would make the lead-in longer than needed.
     pub skip: i32,
 }
 
 /// Too close to a phrase line to schedule a join on it.
 const TOO_SOON: f64 = 0.15;
 
-/// Leaves the rest loop on the next phrase line. `position` is in seconds in the track. Phrases count
-/// from the start of the rest loop, which starts over at its end if `looping`. `longest` only matters
-/// for a build-up that lasts longer, which is entered partway.
+/// Rests on in whole phrases until the lead-in lasts at least `least` seconds, and then goes into the
+/// build-up. `position` is in seconds in the track. Phrases count from the start of the rest loop,
+/// which starts over at its end if `looping`. A build-up that is longer than needed is entered
+/// partway, though never too late.
 pub fn plan_lead_in(
     grid: &Grid,
     rest: Bars,
     build: Bars,
     position: f64,
-    longest: f64,
+    least: f64,
     looping: bool,
 ) -> Plan {
-    let line = line_from(grid.bar_of(position), BARS_PER_PHRASE, rest.0);
-    let mut join = (grid.at(line) - position).max(0.);
+    let mut line = line_from(grid.bar_of(position), BARS_PER_PHRASE, rest.0) as i32;
+    let mut join = (grid.bar(line) - position).max(0.);
     if join < TOO_SOON {
-        let over = looping && line >= f64::from(rest.1);
-        let from = if over { rest.0 } else { line as i32 };
-        join += grid.lasts((from, from + BARS_PER_PHRASE));
+        if looping && line >= rest.1 {
+            line = rest.0;
+        }
+        join += grid.lasts((line, line + BARS_PER_PHRASE));
+        line += BARS_PER_PHRASE;
     }
-    // Whole phrases before the drop, so that the build-up still starts on a phrase line.
+    let enough = |join: f64, from: i32| join + grid.lasts((from, build.1)) >= least - HAIR;
     let mut from = build.0;
-    if grid.lasts(build) > longest {
-        from = line_from(f64::from(build.0), BARS_PER_PHRASE, build.1) as i32;
-        while from + BARS_PER_PHRASE < build.1 && grid.lasts((from, build.1)) > longest {
-            from += BARS_PER_PHRASE;
+    if enough(join, from) {
+        // Whole phrases before the drop, so that the build-up still starts on a phrase line.
+        let mut later = line_from(f64::from(build.0), BARS_PER_PHRASE, build.1) as i32;
+        while later < build.1 && enough(join, later) {
+            from = later;
+            later += BARS_PER_PHRASE;
         }
-        // Shorter than a phrase, so there is no line to enter it on.
-        if from >= build.1 {
-            from = build.0;
+    }
+    while !enough(join, from) {
+        if line >= rest.1 {
+            line = rest.0;
         }
+        join += grid.lasts((line, line + BARS_PER_PHRASE));
+        line += BARS_PER_PHRASE;
     }
     Plan { join, drop: join + grid.lasts((from, build.1)), skip: from - build.0 }
 }
@@ -284,7 +292,7 @@ mod tests {
         rest: Bars,
         build: Bars,
         position: f64,
-        longest: f64,
+        least: f64,
         looping: bool,
         join: f64,
         drop: f64,
@@ -307,7 +315,7 @@ mod tests {
         }
         for c in &shared.plans {
             let plan =
-                plan_lead_in(&grid(&c.track), c.rest, c.build, c.position, c.longest, c.looping);
+                plan_lead_in(&grid(&c.track), c.rest, c.build, c.position, c.least, c.looping);
             assert!(close(plan.join, c.join), "{}: {plan:?}", c.name);
             assert!(close(plan.drop, c.drop), "{}: {plan:?}", c.name);
             assert_eq!(plan.skip, c.skip, "{}", c.name);

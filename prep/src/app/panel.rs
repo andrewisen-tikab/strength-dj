@@ -333,7 +333,7 @@ impl Prep {
                 .child(div().text_color(muted).child(name))
                 .child(div().font_medium().child(value))
         };
-        let longest = self.saved.longest;
+        let least = self.saved.least;
         v_flex()
             .gap_3()
             .when(several, |e| e.child(self.drop_tabs(deck, false, cx)))
@@ -367,20 +367,20 @@ impl Prep {
             .child(
                 h_flex()
                     .justify_between()
-                    .child(div().text_sm().font_medium().child("Longest build-up"))
+                    .child(div().text_sm().font_medium().child("Shortest lead-in"))
                     .child(
                         h_flex()
                             .gap_1()
-                            .child(Button::new("less").icon(IconName::Minus).ghost().small().disabled(longest <= 10.).tooltip("5 seconds less").on_click(cx.listener(|s, _, _, cx| s.set_longest(-5., cx))))
-                            .child(div().min_w(px(40.)).text_center().text_sm().child(format!("{longest:.0} s")))
-                            .child(Button::new("more").icon(IconName::Plus).ghost().small().disabled(longest >= 90.).tooltip("5 seconds more").on_click(cx.listener(|s, _, _, cx| s.set_longest(5., cx)))),
+                            .child(Button::new("less").icon(IconName::Minus).ghost().small().disabled(least <= 10.).tooltip("5 seconds less").on_click(cx.listener(|s, _, _, cx| s.set_least(-5., cx))))
+                            .child(div().min_w(px(40.)).text_center().text_sm().child(format!("{least:.0} s")))
+                            .child(Button::new("more").icon(IconName::Plus).ghost().small().disabled(least >= 90.).tooltip("5 seconds more").on_click(cx.listener(|s, _, _, cx| s.set_least(5., cx)))),
                     ),
             )
-            .child(div().text_sm().text_color(muted).child("Worked out the same way as on the phone, where the longest build-up is a setting of its own."))
+            .child(div().text_sm().text_color(muted).child("Worked out the same way as on the phone, where the shortest lead-in is a setting of its own."))
     }
 
-    fn set_longest(&mut self, by: f64, cx: &mut Context<Self>) {
-        self.saved.longest = (self.saved.longest + by).clamp(10., 90.);
+    fn set_least(&mut self, by: f64, cx: &mut Context<Self>) {
+        self.saved.least = (self.saved.least + by).clamp(10., 90.);
         self.save_soon(cx);
         cx.notify();
     }

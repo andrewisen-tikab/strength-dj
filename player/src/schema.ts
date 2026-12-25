@@ -136,7 +136,7 @@ export const Library = z
 export type Library = z.infer<typeof Library>
 
 export const LEAD_IN = { min: 10, max: 90, step: 5, fallback: 30 } as const
-/** The longest build-up to play, in seconds. */
+/** The shortest lead-in, from Start set to the drop, in seconds. */
 export const LeadInTarget = z.number().min(LEAD_IN.min).max(LEAD_IN.max).multipleOf(LEAD_IN.step)
 
 export const SortOrder = z.enum(["added", "title", "artist", "bpm"])

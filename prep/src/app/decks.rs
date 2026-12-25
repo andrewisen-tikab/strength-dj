@@ -1024,12 +1024,14 @@ impl Prep {
         let build = lead.drop - lead.enter;
         let after = (bar(section.1) - bar(section.0)).min(build.max(8.));
         let total = lead.plan.join + build + after;
-        // The rest loop may start over before the build-up comes.
+        // The rest loop may start over, even more than once, before the build-up comes.
         let (start, end) = (bar(rest.0), bar(rest.1));
         let first = lead.plan.join.min((end - lead.press).max(0.));
         let mut pieces = vec![(Part::Rest, lead.press, first)];
-        if lead.plan.join - first > 0.01 {
-            pieces.push((Part::Rest, start, lead.plan.join - first));
+        let mut left = lead.plan.join - first;
+        while left > 0.01 {
+            pieces.push((Part::Rest, start, left.min(end - start)));
+            left -= end - start;
         }
         pieces.push((Part::Build, lead.enter, build));
         pieces.push((Part::Section, lead.drop, after));

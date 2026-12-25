@@ -32,15 +32,17 @@ Spotify or SoundCloud.
 
 ## 3. Lead-in
 
-The **Lead-in** is the rest of the current **Phrase**, followed by the original
-**Build-up**. The user soon hears that the set has begun, and the time to the
-**Drop** depends on the **Track**.
+The **Lead-in** is the **Rest Loop**, for as many **Phrases** as needed, followed by
+the original **Build-up**. It is never shorter than the user has asked for.
 
-- Joins happen only on **Phrase** boundaries (4 bars). At 128 BPM a **Phrase**
-  lasts 7.5 seconds, which is then the longest wait for the **Build-up**.
-- The longest **Build-up** to play is one global setting in the **Player**. It
-  defaults to 30 seconds and is remembered on the phone. A longer **Build-up** is
-  entered partway, on a **Phrase** boundary.
+- The shortest **Lead-in** is one global setting in the **Player**, counted from
+  **Start Set** to the **Drop**. It defaults to 30 seconds and is remembered on the phone.
+- Joins happen only on **Phrase** boundaries (4 bars), so the **Lead-in** is up to
+  about one **Phrase** longer than that. At 128 BPM a **Phrase** lasts 7.5 seconds.
+- A **Build-up** that is longer than needed is entered partway, on a **Phrase**
+  boundary, and never so late that the **Lead-in** gets too short.
+- A **Track** that has played on past its **Rest Loop** goes back to it at the next
+  **Phrase** boundary when there is time to fill.
 - The countdown shows the time to the **Drop**.
 
 ## 4. Preparation App

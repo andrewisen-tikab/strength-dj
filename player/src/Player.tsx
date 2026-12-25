@@ -717,7 +717,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       </div>
       <Slider
         class="py-4"
-        thumbLabels={["Longest build-up in seconds"]}
+        thumbLabels={["Shortest lead-in in seconds"]}
         min={LEAD_IN.min}
         max={LEAD_IN.max}
         step={LEAD_IN.step}
@@ -953,8 +953,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         <Show when={tab() === "lead"}>
           <Title>Lead-in</Title>
           <p class="px-4 pt-2 text-[15px] leading-[22px] text-sub">
-            The build-up starts on the next 4-bar line. If it is longer than this, it starts partway
-            through.
+            You get at least this long from Start set to the drop. It can be a few seconds more,
+            because the music only changes on a 4-bar line.
           </p>
           <LeadIn />
           <Show when={!idle() && !live()}>
@@ -1141,10 +1141,10 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                 size="icon-touch"
                 data-out="pop"
                 class="pop flex-col gap-0 text-[11px] leading-3 font-bold tabular-nums"
-                aria-label={`Longest build-up, ${target()} seconds`}
+                aria-label={`Lead-in, at least ${target()} seconds`}
                 onClick={() => setSheet(true)}
               >
-                <Timer class="size-[18px]" />≤ {target()} s
+                <Timer class="size-[18px]" />≥ {target()} s
               </Button>
             </Show>
           </div>
@@ -1474,8 +1474,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           <DrawerHeader>
             <DrawerTitle class="text-lg font-bold">Lead-in</DrawerTitle>
             <DrawerDescription class="text-[15px]">
-              The build-up starts on the next 4-bar line. If it is longer than this, it starts
-              partway through.
+              You get at least this long from Start set to the drop. It can be a few seconds more,
+              because the music only changes on a 4-bar line.
             </DrawerDescription>
           </DrawerHeader>
           <LeadIn />

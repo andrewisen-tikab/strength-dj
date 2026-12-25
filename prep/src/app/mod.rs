@@ -663,7 +663,7 @@ impl Prep {
         let track = self.on(deck)?;
         let drop = self.drop_on(deck)?;
         let (rest, build) = (drop.range(Part::Rest)?, drop.range(Part::Build)?);
-        let plan = plan_lead_in(&track.grid, rest, build, from, self.saved.longest, true);
+        let plan = plan_lead_in(&track.grid, rest, build, from, self.saved.least, true);
         let enter = track.grid.bar(build.0 + plan.skip);
         Some(Lead { enter, drop: track.grid.bar(build.1), plan, press: from, joined: false })
     }
@@ -719,7 +719,8 @@ impl Prep {
                     return;
                 };
                 let (start, end) = (track.grid.bar(rest.0), track.grid.bar(rest.1));
-                self.seek(deck, if from >= end { from - (end - start) } else { from }, cx);
+                let around = if from >= end { (from - end) % (end - start) } else { from - start };
+                self.seek(deck, start + around, cx);
                 self.engine.jump(deck, |_| (left, lead.enter));
             }
         }
