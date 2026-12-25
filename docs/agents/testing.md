@@ -25,14 +25,15 @@ tests, so those are yours to run.
 
 ### Unit tests: `bun test`
 
-In `player/test/`. They cover the logic without a browser: the lead-in, search, the schema, the beatgrid, the
-queue and so on. Add cases here first. A rule that can be tested here should not be tested in the browser.
+In `player/test/`. They cover the logic without a browser: the lead-in, search, the schema, swipes, which track plays next
+(`picks.test.ts`), and what the audio engine plays and how loud (`engine.test.ts`, with a stand-in for Web Audio on a clock
+that the test moves). Add cases here first. A rule that can be tested here should not be tested in the browser.
 
 ### End-to-end: `bun run e2e`
 
 `player/e2e/player.e2e.ts` starts its own dev server and a hidden, muted Chrome the size of a phone, and uses real
 touches. It searches with a typo, changes the lead-in and reloads, plays, starts and cancels a set, checks that the drop
-lands when promised, starts the rest, pauses, and swipes. It fails on any error thrown on the page.
+lands when promised, starts the rest, pauses, swipes, and picks another track during a lead-in. It fails on any error thrown on the page.
 
 - It needs Google Chrome or Chromium. Set `CHROME` if it is somewhere unusual.
 - It always uses the ten invented tracks from `public/`, through `STRENGTH_DJ_DEMO=1`, even when `music/` has real ones.
@@ -54,7 +55,7 @@ Traps:
 
 ### Unit tests: `cargo test`
 
-Beside the code in `prep/src/`. The analysis is tested on music made up in the tests, so no song files are needed.
+Beside the code in `prep/src/`. One test makes random edits to beatgrids and checks that each can be loaded again. The analysis is tested on music made up in the tests, so no song files are needed.
 
 ### End-to-end: `cargo test --features driver --test app`
 

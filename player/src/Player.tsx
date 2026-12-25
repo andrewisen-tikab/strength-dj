@@ -44,6 +44,7 @@ import {
 import { barAt, beats, FLARE_BARS, flareAt, lasts, tempoText } from "./lead-in"
 import mark from "./logo/mark.png"
 import { arrive, calm, face, iris, reorder, turn, watchExits } from "./motion"
+import { Picks } from "./picks"
 import { allAudio, audioQuery, downloaded } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
 import { search } from "./search"
@@ -423,39 +424,48 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const idle = () => !playing() && mode() !== "paused"
   /** The track on the screen is on its way. */
   const opening = () => waiting() !== undefined && failed() !== waiting()
-  let wanted: Track | undefined
-  /** Downloads a track, dropping any download that a newer pick has replaced. */
-  const fetchAudio = async (t: Track) => {
-    wanted = t
-    setFailed(undefined)
-    setLoading(t)
-    await client.cancelQueries(allAudio)
-    try {
-      const audio = await client.query(audioQuery(t))
-      return wanted === t ? audio : undefined
-    } catch {
-      if (wanted === t) setFailed(t)
-      return undefined
-    } finally {
-      if (wanted === t) setLoading(undefined)
-    }
-  }
+  const picks = new Picks<AudioBuffer>(
+    {
+      download: async (t) => {
+        await client.cancelQueries(allAudio)
+        return client.query(audioQuery(t))
+      },
+      drop: () => void client.cancelQueries(allAudio),
+      ready: (t) => client.getQueryData(audioQuery(t).queryKey) !== undefined,
+      // The engine knows at once that a set is over. The signals say so a moment later.
+      lifting: () => engine.mode === "lead" || engine.mode === "drop",
+      coming: (t) => {
+        filled = 0
+        aim(t)
+      },
+      shown: (t, began) => {
+        // Time for the bars to fill, and for the eye to have seen them.
+        downloaded.set(t.id, 1)
+        return new Promise((done) =>
+          setTimeout(done, Math.max(300, began + 600 - performance.now())),
+        )
+      },
+      play: (t, audio) => engine.play(t, audio),
+    },
+    () => {
+      setNext(picks.next)
+      setPending(picks.pending)
+      setLoading(picks.loading)
+      setFailed(picks.failed)
+    },
+  )
   /** Lets go of the track that was about to play. */
   const forget = () => {
     if (!pending()) return
-    wanted = undefined
-    void client.cancelQueries(allAudio)
     aim(track())
-    setPending(undefined)
-    setLoading(undefined)
-    setFailed(undefined)
+    picks.forget()
   }
   const close = () => {
     setCaught(true)
     setOpen(false)
   }
   const shut = () => {
-    if (!opening()) setPending(undefined)
+    if (!opening()) picks.dismiss()
     close()
   }
   /** Moves the player between the mini player, at 1, and the whole screen, at 0. */
@@ -494,7 +504,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       },
       end: (reach) => {
         // A set may have started under the finger.
-        if (t && !live() && reach * -by > width * 0.35) void start(t, false)
+        if (t && !live() && reach * -by > width * 0.35) start(t, false)
         flush()
         delete root.dataset.drag
         root.style.setProperty("--aside", "0px")
@@ -521,52 +531,15 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       },
     }
   }
-  const start = async (t: Track, show: boolean) => {
+  const start = (t: Track, show: boolean) => {
     engine.unlock()
-    // The engine knows at once that a set is over. The signals say so a moment later.
-    const lifting = () => engine.mode === "lead" || engine.mode === "drop"
-    const ready = client.getQueryData(audioQuery(t).queryKey) !== undefined
-    if (!ready && !lifting()) {
-      filled = 0
-      aim(t)
-      setPending(t)
-    }
+    void picks.start(t)
     if (show) setOpen(true)
-    const began = performance.now()
-    const audio = await fetchAudio(t)
-    if (!audio) return
-    if (!ready) {
-      // Time for the bars to fill, and for the eye to have seen them.
-      downloaded.set(t.id, 1)
-      await new Promise((done) => setTimeout(done, Math.max(300, began + 600 - performance.now())))
-      if (wanted !== t) return
-    }
-    // A set may have started during the download. Never interrupt it.
-    if (lifting()) setNext({ track: t, audio })
-    else engine.play(t, audio)
-    setPending(undefined)
-  }
-  const queue = async (t: Track) => {
-    setNext({ track: t })
-    const audio = await fetchAudio(t)
-    // By now it may have been swapped, taken back, or started.
-    if (next()?.track !== t) return
-    setNext(audio && { track: t, audio })
-  }
-  /** Leaves the lead-in or set, for the next track if one was picked. */
-  const leave = (stay: () => void) => {
-    const n = next()
-    setNext(undefined)
-    if (n?.audio) engine.play(n.track, n.audio)
-    else {
-      stay()
-      if (n) void start(n.track, false)
-    }
   }
   const pick = (t: Track) => {
     if (live()) {
-      if (t === track() || t === next()?.track) setNext(undefined)
-      else void queue(t)
+      if (t === track()) picks.unqueue()
+      else void picks.queue(t)
       return
     }
     if (t === pending() && opening()) {
@@ -578,10 +551,10 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       setOpen(true)
       return
     }
-    void start(t, true)
+    start(t, true)
   }
   const toggle = () => {
-    if (idle()) void start(track(), false)
+    if (idle()) start(track(), false)
     else if (mode() === "paused") engine.resume()
     else engine.pause()
   }
@@ -592,7 +565,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         ? {
             label: "Try again",
             variant: "default" as const,
-            run: () => void start(coming, false),
+            run: () => start(coming, false),
           }
         : {
             label: "Cancel",
@@ -603,19 +576,19 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
             },
           }
     if (idle())
-      return { label: "Play", variant: "default" as const, run: () => void start(track(), false) }
+      return { label: "Play", variant: "default" as const, run: () => start(track(), false) }
     switch (mode()) {
       case "lead":
         return {
           label: "Cancel",
           variant: "secondary" as const,
-          run: () => leave(() => engine.cancel()),
+          run: () => picks.leave(() => engine.cancel()),
         }
       case "drop":
         return {
           label: "Start rest",
           variant: "default" as const,
-          run: () => leave(() => engine.startRest()),
+          run: () => picks.leave(() => engine.startRest()),
         }
       case "paused":
         return { label: "Resume", variant: "default" as const, run: () => engine.resume() }

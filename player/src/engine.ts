@@ -13,11 +13,23 @@ type Voice = {
   at: number
   off: number
   loop: Span | undefined
+  /** When it starts to be heard, and how long it takes to reach its full volume. */
+  from: number
+  fade: number
+  /** The fade out, from the volume it had by then. */
+  ending?: { at: number; fade: number; level: number }
 }
 
 const LEVEL = 0.85
 const SHORT = 0.05
 const CLICK = 0.012
+
+/** How loud a voice is at a moment. */
+function levelOf(v: Voice, at: number) {
+  const up = LEVEL * Math.min(1, Math.max(0, (at - v.from) / v.fade))
+  if (!v.ending || at < v.ending.at) return up
+  return v.ending.level * Math.max(0, 1 - (at - v.ending.at) / v.ending.fade)
+}
 
 /** Asks Safari to keep playing when the phone is locked, and with the silent switch on. */
 function playInBackground() {
@@ -41,6 +53,8 @@ export class Engine {
   /** What plays until `a` takes over, when a lead-in goes back to the rest loop. */
   private out: Voice | undefined
   private b: Voice | undefined
+  /** Everything that sounds or is going to, also what is fading out after a newer track took over. */
+  private readonly voices = new Set<Voice>()
   private timer = 0
   private measuring = 0
   private interrupted = false
@@ -116,7 +130,10 @@ export class Engine {
     gain.gain.linearRampToValueAtTime(LEVEL, start + fade)
     // Rounding can leave a hair below zero, which is refused.
     src.start(start, Math.max(0, off - origin + (start - at)))
-    return { src, gain, at, off, loop }
+    const voice = { src, gain, at, off, loop, from: start, fade }
+    this.voices.add(voice)
+    src.addEventListener("ended", () => this.voices.delete(voice))
+    return voice
   }
 
   private cut(audio: AudioBuffer, from: number, loop: Span): [AudioBuffer, origin: number] {
@@ -140,8 +157,12 @@ export class Engine {
     if (!v) return
     const g = v.gain.gain
     const from = Math.max(at, this.now)
+    // It is silent by then already.
+    if (v.ending && v.ending.at + v.ending.fade <= from) return
+    const level = levelOf(v, from)
+    v.ending = { at: from, fade, level }
     g.cancelScheduledValues(from)
-    g.setValueAtTime(LEVEL, from)
+    g.setValueAtTime(level, from)
     g.linearRampToValueAtTime(0, from + fade)
     v.src.stop(from + fade + 0.02)
   }
@@ -336,10 +357,8 @@ export class Engine {
   pause() {
     this.interrupted = false
     clearTimeout(this.timer)
-    this.dropUnheard()
-    this.end(this.a, this.now, 0.08)
-    this.end(this.b, this.now, 0.08)
-    this.a = this.b = undefined
+    for (const voice of this.voices) this.end(voice, this.now, 0.08)
+    this.a = this.b = this.out = undefined
     this.mode = "paused"
     this.changed()
   }
