@@ -117,14 +117,15 @@ export class Engine {
     return [barAt(this.track, from), barAt(this.track, to)]
   }
 
-  /** `risen` is when its fade in began, for one that goes on with the fade of the voice before. */
-  private voice(
-    at: number,
-    off: number,
-    loop?: Span,
-    fade = CLICK,
-    risen?: number,
-  ): Voice | undefined {
+  /** The fade in that is under way at a moment, or that a new track was just about to begin. */
+  private rising(at: number, short: number) {
+    const v = this.line.findLast((voice) => voice.at < at) ?? this.line[0]
+    if (!v) return undefined
+    const from = Math.min(v.from, at)
+    return from + v.fade > at + short ? { from, fade: v.fade } : undefined
+  }
+
+  private voice(at: number, off: number, loop?: Span, short = CLICK): Voice | undefined {
     if (!this.audio) return undefined
     const ctx = this.unlock()
     const src = ctx.createBufferSource()
@@ -143,10 +144,14 @@ export class Engine {
     src.buffer = buffer
     src.connect(gain).connect(ctx.destination)
     const start = Math.max(at, ctx.currentTime)
-    const from = risen ?? start
+    // It goes on with a fade in that is under way, or a new track would jump to its full volume
+    // while the one before it is still heard.
+    const rising = this.rising(start, short)
+    const { from, fade } = rising ?? { from: start, fade: short }
     gain.gain.setValueAtTime(0, start)
-    if (risen !== undefined) {
-      const joined = start + CLICK
+    if (rising) {
+      // As fast as the voice before it goes.
+      const joined = start + short
       gain.gain.linearRampToValueAtTime(LEVEL * Math.min(1, (joined - from) / fade), joined)
     }
     gain.gain.linearRampToValueAtTime(LEVEL, from + fade)
@@ -259,6 +264,8 @@ export class Engine {
     // A slow blend needs something to blend with, once any short one is over. Or it starts silent.
     const left = [...this.voices].reduce((sum, v) => sum + levelOf(v, at + 2 * SHORT), 0)
     const fresh = left < LEVEL / 2
+    // Then the last of the others makes room for it.
+    if (fresh) for (const v of this.voices) this.end(v, at, SHORT)
     this.track = track
     this.chosen = 0
     this.audio = audio
@@ -359,10 +366,7 @@ export class Engine {
     const loop = this.span(this.drop.rest)
     const resting = off < loop[1]
     clearTimeout(this.timer)
-    const v = this.heard(this.now)
-    const rising = v && v.from < at && v.from + v.fade > at + CLICK ? v : undefined
-    const span: Span = resting ? loop : [0, this.track.duration]
-    this.follow(this.voice(at, off + 0.02, span, rising?.fade, rising?.from))
+    this.follow(this.voice(at, off + 0.02, resting ? loop : [0, this.track.duration]))
     this.mode = resting ? "rest" : "free"
     this.changed()
   }

@@ -373,7 +373,7 @@ impl Prep {
             self.saved.tracks.iter().filter(|t| t.is_replaced()).cloned().collect();
         if replaced.is_empty() {
             if export {
-                self.export_now(window, cx);
+                self.export_now(&[], window, cx);
             }
             return;
         }
@@ -383,28 +383,32 @@ impl Prep {
         }
         let store = self.store.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let mut other = Vec::new();
+            let (mut other, mut unread, mut names) = (Vec::new(), Vec::new(), Vec::new());
             for old in replaced {
                 let (store, id, seen) = (store.clone(), old.id, Seen::at(&old.path));
                 let work = cx.background_spawn(async move { store.listen_again(&old) });
                 let heard = work.await;
                 let _ = this.update_in(cx, |this, window, cx| {
                     let Some(track) = this.track_mut(id) else { return };
-                    // A file that can't be played is not for the Player either.
-                    let duration = match heard {
-                        Ok(None) => {
-                            track.seen = seen;
-                            this.save_soon(cx);
+                    let heard = match heard {
+                        Ok(heard) => heard,
+                        // It may still be on its way, such as a copy, so it is tried again later.
+                        Err(_) => {
+                            unread.push(id);
+                            names.push(track.title.clone());
                             return;
                         }
-                        Ok(Some(duration)) => {
-                            track.seen = seen;
-                            duration
-                        }
-                        Err(_) => track.duration,
+                    };
+                    track.seen = seen;
+                    let Some((duration, wave)) = heard else {
+                        this.save_soon(cx);
+                        return;
                     };
                     track.replaced(duration);
                     other.push(track.title.clone());
+                    if let Err(error) = this.store.save_wave(id, &wave) {
+                        window.push_notification(Notification::error(format!("{error:#}")), cx);
+                    }
                     // Undoing further back would say that it had been checked.
                     this.undo.retain(|b| b.id != id);
                     this.redo.retain(|b| b.id != id);
@@ -428,8 +432,12 @@ impl Prep {
                     let note = Notification::warning(text).title("Replaced file").autohide(false);
                     window.push_notification(note, cx);
                 }
+                if !names.is_empty() {
+                    let text = format!("{} could not be read, and can't be exported now.", names.join(", "));
+                    window.push_notification(Notification::warning(text).autohide(false), cx);
+                }
                 if export {
-                    this.export_now(window, cx);
+                    this.export_now(&unread, window, cx);
                 }
             });
         })

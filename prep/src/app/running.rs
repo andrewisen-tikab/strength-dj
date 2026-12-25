@@ -119,12 +119,14 @@ fn a_replaced_song_has_to_be_checked_again() {
     // Other tags are not another recording.
     write_tone(&path, 60, 0, 5000);
     assert!(t.is_replaced());
-    assert_eq!(store.listen_again(&t).unwrap(), None);
+    assert!(store.listen_again(&t).unwrap().is_none());
     // The same length, but it starts later.
     write_tone(&path, 60, 9000, 3000);
-    assert_eq!(store.listen_again(&t).unwrap(), Some(60.));
+    assert_eq!(store.listen_again(&t).unwrap().unwrap().0, 60.);
+    // The app can stop before it has taken that in, and then it has to notice again.
+    assert!(store.listen_again(&t).unwrap().is_some());
     write_tone(&path, 50, 0, 0);
-    let duration = store.listen_again(&t).unwrap().unwrap();
+    let (duration, _) = store.listen_again(&t).unwrap().unwrap();
     t.replaced(duration);
     assert_eq!((t.duration, t.status()), (50., Status::Suggested));
 }

@@ -338,10 +338,13 @@ impl Prep {
         .detach();
     }
 
-    pub(super) fn export_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Exports what is ready, without the tracks in `skip`.
+    pub(super) fn export_now(&mut self, skip: &[u32], window: &mut Window, cx: &mut Context<Self>) {
+        self.exporting = None;
         let Some(player) = find_player() else { return };
-        let (store, tracks, to) =
-            (self.store.clone(), self.saved.tracks.clone(), self.saved.export_to.clone());
+        let (store, to) = (self.store.clone(), self.saved.export_to.clone());
+        let mut tracks = self.saved.tracks.clone();
+        tracks.retain(|t| !skip.contains(&t.id));
         let playlists = self.saved.playlists.clone();
         let done = Arc::new(AtomicUsize::new(0));
         let total = tracks.iter().filter(|t| t.status().is_ready()).count();

@@ -278,7 +278,7 @@ impl Store {
         Some(Wave { detail: columns(detail), overview: columns(overview), peaks: peaks.to_vec() })
     }
 
-    fn save_wave(&self, id: u32, wave: &Wave) -> Result<()> {
+    pub fn save_wave(&self, id: u32, wave: &Wave) -> Result<()> {
         let mut bytes = (wave.peaks.len() as u32).to_le_bytes().to_vec();
         bytes.extend(&wave.peaks);
         bytes.extend(wave.overview.iter().chain(&wave.detail).flatten());
@@ -322,17 +322,17 @@ impl Store {
         Ok(track)
     }
 
-    /// Listens again to a file that changed. Says how long it is if it sounds different, which it
-    /// doesn't when only its tags were edited. Slow, so not for the main thread.
-    pub fn listen_again(&self, track: &Track) -> Result<Option<f64>> {
+    /// Listens again to a file that changed. Gives its length and waveform if it sounds different,
+    /// which it doesn't when only its tags were edited. Slow, so not for the main thread.
+    pub fn listen_again(&self, track: &Track) -> Result<Option<(f64, Wave)>> {
         let audio = decode(&track.path)?;
         let wave = wave(&mono(&audio));
         let same = (audio.seconds() - track.duration).abs() < 1e-3;
         if same && self.wave(track.id).is_some_and(|old| old == wave) {
             return Ok(None);
         }
-        self.save_wave(track.id, &wave)?;
-        Ok(Some(audio.seconds()))
+        // Nothing is saved here: the waveform has to change together with the track.
+        Ok(Some((audio.seconds(), wave)))
     }
 
     /// Stores a picture in the sizes the Player needs, and returns its main colour.

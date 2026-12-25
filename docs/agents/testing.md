@@ -47,7 +47,8 @@ download that isn't running, and in the end the last track that was asked for pl
 It needs Bun, so it only runs with `cargo test --features driver --bins -- --include-ignored`, as CI does. A new kind of edit
 belongs in `ready_after_edits`.
 
-`queries.test.ts` runs the real download code: what stays in memory, and what plays without signal.
+`queries.test.ts` runs the real download code: what stays in memory, and what plays without signal. `clean-up.test.ts` stops a
+deploy at every step, against a server in memory, and checks that the next one puts everything right.
 
 ### End-to-end: `bun run e2e`
 

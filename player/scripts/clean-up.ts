@@ -32,3 +32,55 @@ export function leaving(before: Record<string, string>, now: Record<string, stri
   }
   return { gone, kept }
 }
+
+/** Where the site is. Paths start at its root. */
+export type Server = {
+  upload: (paths: string[]) => Promise<unknown>
+  remove: (path: string) => Promise<unknown>
+  /** Writes down what is there, by hash, for the next deploy. */
+  remember: (there: Record<string, string>) => Promise<unknown>
+}
+
+/** How many files go up before the server's list of them is updated, so that a stop loses little. */
+const BATCH = 10
+/** The list of tracks and then the page go last, so that they never point at files not there yet. */
+const LAST = ["library.json", "index.html"]
+/** For a file that is being changed. After a stop, nobody knows which version is there. */
+const UNKNOWN = "old:?"
+
+export const changedFiles = (before: Record<string, string>, now: Record<string, string>) =>
+  Object.keys(now).filter((path) => now[path] !== before[path])
+
+/** Makes the server the same as `now`. It can stop anywhere, and the next deploy puts it right. */
+export async function putUp(
+  server: Server,
+  before: Record<string, string>,
+  now: Record<string, string>,
+  progress: (sent: number) => void = () => undefined,
+) {
+  const changed = changedFiles(before, now)
+  if (changed.length === 0) return
+  const there = { ...before }
+  const doubt = async (paths: string[]) => {
+    for (const path of paths) there[path] = UNKNOWN
+    await server.remember(there)
+  }
+  const media = changed.filter((path) => !LAST.includes(path))
+  const batches = Array.from({ length: Math.ceil(media.length / BATCH) }, (_, i) =>
+    media.slice(i * BATCH, (i + 1) * BATCH),
+  )
+  let sent = 0
+  for (const batch of [...batches, LAST.filter((path) => changed.includes(path))]) {
+    if (batch.length === 0) continue
+    await doubt(batch)
+    await server.upload(batch)
+    for (const path of batch) there[path] = now[path] ?? UNKNOWN
+    sent += batch.length
+    progress(sent)
+  }
+  // Only takes away what an earlier deploy put there.
+  const { gone, kept } = leaving(before, now)
+  await doubt(gone)
+  await removeAll(gone, server.remove)
+  await server.remember({ ...now, ...kept })
+}

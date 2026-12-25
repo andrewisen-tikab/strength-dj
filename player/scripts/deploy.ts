@@ -6,7 +6,7 @@ import { Readable, Writable } from "node:stream"
 import { Client } from "basic-ftp"
 import { z } from "zod"
 
-import { isMissing, leaving, removeAll } from "./clean-up"
+import { changedFiles, isMissing, putUp } from "./clean-up"
 
 const Env = z.object({
   /** Where the site is opened, such as https://music.example.com. */
@@ -19,8 +19,6 @@ const Env = z.object({
 const Manifest = z.record(z.string(), z.string())
 type Manifest = z.infer<typeof Manifest>
 const MANIFEST = ".deployed.json"
-/** How many files go up before the server's list of them is updated, so that a stop loses little. */
-const BATCH = 10
 
 function stop(message: string): never {
   console.error(message)
@@ -64,7 +62,12 @@ async function recall(): Promise<Manifest> {
     if (isMissing(error)) return {}
     throw error
   }
-  return Manifest.parse(JSON.parse(Buffer.concat(parts).toString()))
+  try {
+    return Manifest.parse(JSON.parse(Buffer.concat(parts).toString()))
+  } catch {
+    // The last deploy stopped while it wrote this. Without it, everything goes up again.
+    return {}
+  }
 }
 
 const files = await Array.fromAsync(new Bun.Glob("**/*").scan({ cwd: dist, onlyFiles: true }))
@@ -79,32 +82,13 @@ try {
   await ftp.access({ host: env.FTP_HOST, user: env.FTP_USER, password: env.FTP_PASS, secure: true })
   const before = await recall()
 
-  const changed = files.filter((path) => now[path] !== before[path])
-  // The list of tracks and then the page go last, so that they never point at files not there yet.
-  const LAST = ["library.json", "index.html"]
-  const media = changed.filter((path) => !LAST.includes(path))
+  const changed = changedFiles(before, now)
   const size = changed.reduce((sum, path) => sum + Bun.file(join(dist, path)).size, 0)
   console.log(`Uploading ${changed.length} of ${files.length} files, ${(size / 1e6).toFixed(1)} MB`)
-  const there = { ...before }
-  const batches = Array.from({ length: Math.ceil(media.length / BATCH) }, (_, i) =>
-    media.slice(i * BATCH, (i + 1) * BATCH),
-  )
-  let sent = 0
-  for (const batch of [...batches, LAST.filter((path) => changed.includes(path))]) {
-    if (batch.length === 0) continue
-    await upload(batch)
-    for (const path of batch) there[path] = now[path] ?? ""
-    await remember(there)
-    sent += batch.length
+  const server = { upload, remember, remove: (path: string) => ftp.remove(`/${path}`) }
+  await putUp(server, before, now, (sent) => {
     console.log(`  ${sent} of ${changed.length}`)
-  }
-
-  // Only takes away what an earlier deploy put there.
-  if (changed.length > 0) {
-    const { gone, kept } = leaving(before, now)
-    await removeAll(gone, (path) => ftp.remove(`/${path}`))
-    await remember({ ...now, ...kept })
-  }
+  })
 } catch (error) {
   const why = error instanceof Error ? error.message : String(error)
   stop(`The upload stopped: ${why}\nRun it again to send the rest.`)

@@ -127,6 +127,9 @@ async function useIt(seed: number, presses: number) {
       // Also long after now, since what comes is planned ahead.
       for (const ahead of [0.2, 0.7, 1.5, 3, 6, 12, 25])
         expect(total(clock.now + ahead), say).toBeGreaterThan(0.2)
+      // Two tracks blend, and are never both loud.
+      for (const ahead of [0.2, 0.7, 1.5, 3])
+        expect(total(clock.now + ahead), say).toBeLessThan(0.95)
       // Tracks blend for a few seconds. After that, one is heard, and it is the one on the screen.
       if (clock.now > started + 6) {
         expect(Math.min(soon.length, later.length), say).toBe(1)
