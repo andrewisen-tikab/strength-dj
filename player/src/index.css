@@ -260,10 +260,6 @@ button[data-size="action"]:active:not(:disabled) {
   background-color: var(--color-played);
   color: #000;
 }
-/* Waveforms stand on their centre line and jump with the beat. */
-.bounce {
-  scale: 1 calc(1 + 0.16 * var(--beat, 0));
-}
 .spin {
   animation: spin 3s linear infinite;
 }
