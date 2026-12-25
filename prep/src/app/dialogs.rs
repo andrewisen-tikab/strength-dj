@@ -246,7 +246,7 @@ impl Prep {
                 .map(|t| (t.id, t.title.clone(), t.status().text(), state.store.thumb(t.id)))
                 .collect();
             let to = state.saved.export_to.clone();
-            let problem = check_folder(&to).err().map(|e| e.to_string());
+            let problem = check_folder(&to, &state.saved.tracks).err().map(|e| e.to_string());
             let player = find_player();
             let problem = problem.or(player.is_none().then(|| "The Player is missing. Build it with bun run build in the player folder".to_owned()));
             let can = ready > 0 && problem.is_none();

@@ -299,19 +299,23 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     face(by)
     setSide(by)
   }
-  const engine = new Engine(tracks[0], () => {
-    if (engine.mode === "lead") {
-      setSpan([engine.dropFrom, engine.dropAt])
-      promised = Math.round(engine.dropAt - engine.now + engine.delay)
-    }
-    if (engine.mode === "drop")
-      setSpan([engine.dropAt, engine.dropAt + lasts(engine.track, engine.drop.section)])
-    aim(engine.track)
-    setMode(engine.mode)
-    setTrack(engine.track)
-    setChosen(engine.chosen)
-    setPlaying(engine.mode !== "paused")
-  })
+  const engine = new Engine(
+    tracks[0],
+    () => {
+      if (engine.mode === "lead") {
+        setSpan([engine.dropFrom, engine.dropAt])
+        promised = Math.round(engine.dropAt - engine.now + engine.delay)
+      }
+      if (engine.mode === "drop")
+        setSpan([engine.dropAt, engine.dropAt + lasts(engine.track, engine.drop.section)])
+      aim(engine.track)
+      setMode(engine.mode)
+      setTrack(engine.track)
+      setChosen(engine.chosen)
+      setPlaying(engine.mode !== "paused")
+    },
+    () => resume(),
+  )
   if (import.meta.env.DEV) Object.assign(window, { engine })
 
   /** Whether the page can be opened anew: never while something plays or downloads. */
@@ -536,6 +540,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     void picks.start(t)
     if (show) setOpen(true)
   }
+  /** A pause ends a set, so a track that was picked in it plays now. */
+  const resume = () => picks.leave(() => engine.resume())
   const pick = (t: Track) => {
     if (live()) {
       if (t === track()) picks.unqueue()
@@ -555,7 +561,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   }
   const toggle = () => {
     if (idle()) start(track(), false)
-    else if (mode() === "paused") engine.resume()
+    else if (mode() === "paused") resume()
     else engine.pause()
   }
   const action = createMemo(() => {
@@ -591,7 +597,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           run: () => picks.leave(() => engine.startRest()),
         }
       case "paused":
-        return { label: "Resume", variant: "default" as const, run: () => engine.resume() }
+        return { label: "Resume", variant: "default" as const, run: () => resume() }
       case "rest":
       case "free":
         return { label: "Start set", variant: "default" as const, run: () => engine.lead(target()) }

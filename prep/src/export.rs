@@ -80,8 +80,16 @@ fn slug(track: &Track) -> String {
 }
 
 /// Checks a folder before anything is written, and says what is wrong with it.
-pub fn check_folder(to: &Path) -> Result<()> {
+pub fn check_folder(to: &Path, tracks: &[Track]) -> Result<()> {
     ensure!(to.is_absolute(), "Choose a folder to export to");
+    // Tracks taken back from an export play from its folder, and exporting there clears out old files.
+    if let Ok(real) = to.canonicalize() {
+        let inside = |t: &Track| t.path.canonicalize().is_ok_and(|p| p.starts_with(&real));
+        ensure!(
+            !tracks.iter().any(inside),
+            "Some of your songs are kept in that folder. Choose another one, so that they are not replaced"
+        );
+    }
     if !to.exists() || to.join(MARK).exists() {
         return Ok(());
     }
@@ -100,7 +108,7 @@ pub fn export(
     to: &Path,
     progress: impl Fn(usize),
 ) -> Result<usize> {
-    check_folder(to)?;
+    check_folder(to, tracks)?;
     for sub in ["audio", "covers/s"] {
         fs::create_dir_all(to.join(sub))?;
     }
@@ -262,6 +270,26 @@ mod tests {
         assert_eq!(library["tracks"][1]["intro"], serde_json::json!([0, 8]));
         assert_eq!(library["tracks"][1]["outro"], serde_json::json!([80, 128]));
         assert_eq!(library["tracks"][1]["drops"][0]["build"], serde_json::json!([40, 48]));
+    }
+
+    #[test]
+    fn never_exports_over_the_songs_of_the_collection() {
+        let (dir, store, player, mut tracks) = setup();
+        let to = dir.path().join("out");
+        export(&store, &tracks, &[], &player, &to, |_| ()).unwrap();
+        // Taken back from the export, it plays from there. It is not ready, so it would be left out.
+        tracks[2].path = to.join("audio/asa-song-3.mp3");
+        tracks[2].drops.clear();
+        // The same folder by another name.
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&to, &link).unwrap();
+        for to in [&to, &link] {
+            assert!(export(&store, &tracks, &[], &player, to, |_| ()).is_err());
+            assert!(tracks[2].path.exists());
+        }
+        let other = dir.path().join("other");
+        assert_eq!(export(&store, &tracks, &[], &player, &other, |_| ()).unwrap(), 2);
+        assert!(tracks[2].path.exists());
     }
 
     #[test]

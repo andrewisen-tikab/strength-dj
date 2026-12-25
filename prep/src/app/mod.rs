@@ -9,6 +9,7 @@ use crate::{
     audio::{Engine, View},
     decode::{Audio, decode},
     grid::{BARS_PER_PHRASE, Bars, CROSSFADE, Grid, Plan, bpm_text, plan_lead_in},
+    importing::Importing,
     parts::{self, Found},
     search::search,
     store::{Collection, Store, read_player_library},
@@ -27,7 +28,7 @@ use gpui_kit::{
     *,
 };
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -176,19 +177,6 @@ enum Drag {
         index: usize,
         before: Before,
     },
-}
-
-struct Importing {
-    waiting: VecDeque<PathBuf>,
-    running: usize,
-    done: usize,
-    total: usize,
-    failed: Vec<String>,
-    added: Vec<u32>,
-    /// The player that the files were dropped on.
-    load_to: Option<usize>,
-    /// The playlist that was open when they were chosen.
-    list: Option<u32>,
 }
 
 pub struct Prep {
@@ -1103,20 +1091,10 @@ impl Prep {
         for library in libraries {
             self.adopt(library, window, cx);
         }
-        let state = self.importing.get_or_insert_with(|| Importing {
-            waiting: VecDeque::new(),
-            running: 0,
-            done: 0,
-            total: 0,
-            failed: Vec::new(),
-            added: Vec::new(),
-            load_to: None,
-            list,
-        });
-        state.total += files.len();
-        state.waiting.extend(files);
+        let state = self.importing.get_or_insert_default();
+        state.add(files, list);
         // Analysing uses a whole core for each, so leave some for the rest of the Mac.
-        for _ in state.running..3 {
+        for _ in state.reading()..3 {
             self.import_next(window, cx);
         }
         self.imported(window, cx);
@@ -1157,8 +1135,7 @@ impl Prep {
 
     fn import_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = &mut self.importing else { return };
-        let Some(path) = state.waiting.pop_front() else { return };
-        state.running += 1;
+        let Some(path) = state.next() else { return };
         let id = self.take_ids(1);
         let store = self.store.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -1166,15 +1143,15 @@ impl Prep {
             let track = cx.background_spawn(async move { store.import(id, &file) }).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(state) = &mut this.importing else { return };
-                state.running -= 1;
-                state.done += 1;
+                let lists = state.finish(&path);
                 match track {
                     Ok(track) => {
                         state.added.push(id);
                         this.saved.tracks.push(track);
-                        let list = state.list;
-                        if let Some(list) = list.and_then(|id| this.saved.playlist_mut(id)) {
-                            list.add(id);
+                        for list in lists {
+                            if let Some(list) = this.saved.playlist_mut(list) {
+                                list.add(id);
+                            }
                         }
                         this.make_preview(id);
                         this.save_soon(cx);
@@ -1195,7 +1172,7 @@ impl Prep {
 
     /// Says how it went, once every file is read.
     fn imported(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.importing.take_if(|s| s.running == 0 && s.waiting.is_empty()) else {
+        let Some(state) = self.importing.take_if(|s| s.is_over()) else {
             return;
         };
         if !state.added.is_empty() {
@@ -1677,7 +1654,8 @@ impl Prep {
 
     fn status(&self, cx: &App) -> String {
         if let Some(i) = &self.importing {
-            return format!("Reading {} of {}", (i.done + 1).min(i.total), plural(i.total, "file"));
+            let (done, total) = i.progress();
+            return format!("Reading {} of {}", (done + 1).min(total), plural(total, "file"));
         }
         if let Some((done, total)) = &self.exporting {
             return format!(

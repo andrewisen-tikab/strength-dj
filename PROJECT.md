@@ -128,7 +128,8 @@ One main button offers a single action at a time:
 - A **Track** picked during a **Lead-in** or set is marked as next, and starts
   when the user presses **Start Rest** or **Cancel**.
 - A pause button is available. After a pause or an interruption such as a phone
-  call, playback resumes in the current track's **Rest Loop**.
+  call, playback resumes in the current track's **Rest Loop**. A pause ends a set, so a **Track**
+  that was picked during it plays instead.
 
 ### Screen
 
