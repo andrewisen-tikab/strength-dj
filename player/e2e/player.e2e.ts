@@ -216,6 +216,21 @@ step("swipes shut, open again and on to the next track", async () => {
   await phone.sees(`engine.track.title !== "Static Hold"`, 20)
 })
 
+step("plays a track that was picked during a lead-in once it is cancelled", async () => {
+  await mode("rest")
+  await phone.tap("Start set")
+  await mode("lead")
+  await Bun.sleep(700)
+  await phone.swipe([195, 250], [200, 700])
+  await until("the list", async () => !(await state()).open || undefined)
+  // Taken back and picked again, which used to lose it.
+  for (let i = 0; i < 3; i++) await phone.tap("Long Pause")
+  expect((await state()).title).not.toBe("Long Pause")
+  await phone.tap("Cancel")
+  await phone.sees(`engine.track.title === "Long Pause" && engine.mode === "rest"`)
+  expect(await phone.text()).not.toContain("Couldn’t load")
+})
+
 step("nothing went wrong on the page", () => {
   expect(phone.errors).toEqual([])
 })

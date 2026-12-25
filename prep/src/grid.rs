@@ -29,6 +29,8 @@ pub struct Grid(Vec<Tempo>);
 
 /// Rounding can put a moment on a line a hair before or after it.
 const HAIR: f64 = 1e-6;
+/// The least time between two tempo changes, in seconds.
+const GAP: f64 = 0.1;
 
 impl Grid {
     pub fn steady(bpm: f64, first_beat: f64) -> Self {
@@ -116,7 +118,7 @@ impl Grid {
         } else {
             let before = tempos[index - 1];
             let last = tempos.get(index + 1).map_or(f64::MAX, |t| t.at);
-            tempos[index].at = (tempos[index].at + by).clamp(before.at + 0.1, last - 0.1);
+            tempos[index].at = (tempos[index].at + by).min(last - GAP).max(before.at + GAP);
         }
         Self(tempos).settled()
     }
@@ -160,13 +162,30 @@ impl Grid {
         Self(tempos).settled()
     }
 
-    /// Numbers the bars again after the times or tempos have changed.
+    /// Numbers the bars again after the times or tempos have changed. Every edit ends here, so this is
+    /// what keeps a grid one that `from_tempos` takes back.
     fn settled(mut self) -> Self {
-        let first = self.0[0];
-        // Bar 0 starts at the first whole bar in the audio.
-        // A few milliseconds before the audio starts still counts as its start.
-        let bars = ((first.at + 0.005) / first.bar_sec()).floor();
-        self.0[0] = Tempo { bar: 0, at: (first.at - bars * first.bar_sec()).max(0.), ..first };
+        loop {
+            let first = self.0[0];
+            // Bar 0 starts at the first whole bar in the audio.
+            // A few milliseconds before the audio starts still counts as its start.
+            let bars = ((first.at + 0.005) / first.bar_sec()).floor();
+            let at = (first.at - bars * first.bar_sec()).max(0.);
+            self.0[0] = Tempo { bar: 0, at, ..first };
+            match self.0.get(1) {
+                Some(next) if next.at - at < GAP - HAIR => {
+                    if next.at >= GAP {
+                        // No whole bar fits before the change, so it starts with a short one.
+                        self.0[0].at = 0.;
+                        break;
+                    }
+                    // Nothing is left of the first tempo.
+                    self.0.remove(0);
+                }
+                _ => break,
+            }
+        }
+        self.0.dedup_by(|t, before| t.at - before.at < GAP - HAIR);
         for i in 1..self.0.len() {
             let before = self.0[i - 1];
             // Where songs are cut together, the last bar can come out a little short or long.
@@ -301,6 +320,54 @@ mod tests {
 
     fn close(a: f64, b: f64) -> bool {
         (a - b).abs() < 1e-6
+    }
+
+    /// What loading a collection asks of a grid.
+    fn loads(grid: &Grid) -> bool {
+        Grid::from_tempos(grid.tempos().to_vec()).is_some()
+    }
+
+    #[test]
+    fn keeps_a_change_in_the_first_bar_when_the_tempo_before_it_is_halved() {
+        // At half the tempo, no whole bar fits before the change.
+        let grid = Grid::steady(128., 0.).with_change(1.875, 128.).with_bpm(0, 64., 0.);
+        assert!(loads(&grid), "{grid:?}");
+        let tempos = grid.tempos();
+        assert_eq!(tempos.len(), 2);
+        assert!(close(tempos[0].at, 0.) && close(tempos[0].bpm, 64.));
+        assert!(close(tempos[1].at, 1.875) && tempos[1].bar == 1);
+    }
+
+    #[test]
+    fn any_edits_give_a_grid_that_loads_again() {
+        let mut seed = 1u32;
+        let mut random = |below: f64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            f64::from(seed) / f64::from(u32::MAX) * below
+        };
+        for _ in 0..20_000 {
+            let mut grid = Grid::steady(40. + random(210.), random(5.));
+            for _ in 0..12 {
+                let before = grid.clone();
+                let index = random(grid.tempos().len() as f64 - 1e-3) as usize;
+                // Short songs, so that the changes get in each other's way.
+                let (at, bpm) = (random(12.), 40. + random(210.));
+                let edit = random(5.) as usize;
+                grid = match edit {
+                    0 => grid.with_bpm(index, bpm, at),
+                    1 | 2 => grid.with_change(at, bpm),
+                    3 => grid.shifted_from(index, random(8.) - 4.),
+                    _ if random(1.) < 0.3 => grid.without(index),
+                    _ => grid.shifted(random(8.) - 4.),
+                };
+                assert!(
+                    loads(&grid),
+                    "edit {edit} of {index} at {at} to {bpm}: {before:?} {grid:?}"
+                );
+            }
+        }
     }
 
     #[test]
