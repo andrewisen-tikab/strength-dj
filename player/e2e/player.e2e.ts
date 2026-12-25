@@ -185,6 +185,9 @@ step("rests for the next drop after a set", async () => {
     const { pos, rest } = await state()
     return (pos >= rest[0] && pos < rest[1]) || undefined
   })
+  // It is really there, and not only on its way.
+  const { pos } = await state()
+  await until("the rest loop to move", async () => (await state()).pos > pos + 0.2 || undefined, 1)
 })
 
 step("pauses, and resumes in the rest loop", async () => {
@@ -214,6 +217,7 @@ step("swipes shut, open again and on to the next track", async () => {
   expect((await state()).open).toBe(true)
   await phone.swipe([330, 350], [60, 360])
   await phone.sees(`engine.track.title !== "Static Hold"`, 20)
+  expect((await state()).title).toBe("Grip")
 })
 
 step("plays a track that was picked during a lead-in once it is cancelled", async () => {

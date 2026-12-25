@@ -348,7 +348,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         sounding = playing()
       move?.(at)
       setTime(clock(at))
-      setBefore(engine.before(at))
+      setBefore(engine.before(now))
       const front =
         engine.mode === "lead"
           ? Math.max(0, now - engine.dropFrom) / (engine.dropAt - engine.dropFrom)

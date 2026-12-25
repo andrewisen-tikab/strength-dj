@@ -1121,7 +1121,7 @@ impl Prep {
         if new {
             self.import(paths.to_vec(), window, cx);
             if let Some(state) = self.importing.as_mut().filter(|_| first.is_none()) {
-                state.load_to = Some(deck);
+                state.drop_on(deck, files);
             }
         }
     }
@@ -1146,7 +1146,7 @@ impl Prep {
                 let lists = state.finish(&path);
                 match track {
                     Ok(track) => {
-                        state.added.push(id);
+                        state.added.push((path.clone(), id));
                         this.saved.tracks.push(track);
                         for list in lists {
                             if let Some(list) = this.saved.playlist_mut(list) {
@@ -1181,10 +1181,12 @@ impl Prep {
                 plural(state.added.len(), "track")
             );
             window.push_notification(Notification::success(text), cx);
-            if let Some(deck) = state.load_to {
-                self.load(deck, state.added[0], window, cx);
-            } else if self.decks[self.active].track.is_none() {
-                self.load(self.active, state.added[0], window, cx);
+            let dropped = state.to_load();
+            for (deck, id) in &dropped {
+                self.load(*deck, *id, window, cx);
+            }
+            if dropped.is_empty() && self.decks[self.active].track.is_none() {
+                self.load(self.active, state.added[0].1, window, cx);
                 self.set_mode(Mode::Grid, cx);
             }
         }

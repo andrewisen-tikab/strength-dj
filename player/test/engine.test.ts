@@ -71,6 +71,7 @@ class FakeContext {
   destination = {}
   state = "running"
   static turn: (state: string) => void = () => undefined
+  static resumed = 0
   get currentTime() {
     return now
   }
@@ -87,14 +88,22 @@ class FakeContext {
     }
   }
   resume() {
+    FakeContext.resumed++
     return Promise.resolve()
   }
 }
 
+/** Opens the app again on the phone. */
+let reopen = () => undefined as void
 const globals = {
   AudioContext: FakeContext,
   AudioBuffer: FakeBuffer,
-  document: { hidden: false, addEventListener: () => undefined },
+  document: {
+    hidden: false,
+    addEventListener: (_: string, heard: () => void) => {
+      reopen = heard
+    },
+  },
   window: globalThis,
 }
 const before = Object.fromEntries(Object.keys(globals).map((k) => [k, Reflect.get(globalThis, k)]))
@@ -254,4 +263,126 @@ test("goes on by itself after a phone call, in the way it was told to", () => {
   engine.pause()
   FakeContext.turn("running")
   expect(wentOn).toBe(1)
+})
+
+test("opening the app after a call brings the sound back, also for a track that came during it", () => {
+  const { engine, play } = setUp()
+  play(1)
+  FakeContext.turn("interrupted")
+  play(2)
+  let asked = FakeContext.resumed
+  reopen()
+  expect(FakeContext.resumed).toBe(asked + 1)
+  // The user's own pause stays one.
+  engine.pause()
+  asked = FakeContext.resumed
+  reopen()
+  expect(FakeContext.resumed).toBe(asked)
+})
+
+const twoDrops: Track = {
+  ...track(1),
+  duration: 300,
+  drops: [
+    { rest: [8, 16], build: [16, 20], section: [20, 28] },
+    { rest: [40, 48], build: [48, 52], section: [52, 60] },
+  ],
+}
+function setUpTwo() {
+  const all = setUp()
+  all.engine.play(twoDrops, new AudioBuffer({ length: 30_000, sampleRate: 100 }))
+  return all
+}
+/** Bars from the start of the rest loop to where the build-up takes over. */
+const joinsAt = (engine: Engine) => engine.pos(engine.joinAt - 1e-6) / 2 - engine.drop.rest[0]
+
+test("a set started right after choosing a drop joins on a phrase line", () => {
+  const { engine } = setUpTwo()
+  now = 20.7
+  engine.choose(1)
+  now = 21
+  engine.lead(10)
+  const phrases = joinsAt(engine) / 4
+  expect(phrases).toBeCloseTo(Math.round(phrases), 3)
+  expect(engine.dropAt - now).toBeGreaterThanOrEqual(10)
+})
+
+test("the position is what is heard until the next bar", () => {
+  const { engine } = setUpTwo()
+  now = 20.7
+  const was = engine.pos()
+  engine.choose(1)
+  now += 0.5
+  expect(engine.pos()).toBeCloseTo(was + 0.5)
+  expect(engine.before()).toBeUndefined()
+  now += 2
+  expect(engine.pos()).toBeWithin(80, 82)
+})
+
+test("a seek shows its new place at once, even when the ears are behind", () => {
+  const { engine } = setUpTwo()
+  now = 21
+  engine.seek(50)
+  expect(engine.pos(now - 0.2)).toBe(50)
+  expect(engine.pos(now + 1.02)).toBeCloseTo(51)
+})
+
+test("cancelling a set before the chosen drop is heard still goes to its rest loop", () => {
+  const { engine, loudness } = setUpTwo()
+  now = 20.7
+  engine.choose(1)
+  now = 20.9
+  engine.lead(30)
+  now = 21.1
+  engine.cancel()
+  expect(engine.mode).toBe("rest")
+  expect(engine.pos(now + 2)).toBeWithin(80, 82)
+  for (const later of [0.1, 0.5, 1, 1.5, 3, 30]) expect(loudness(now + later)).toBeCloseTo(0.85)
+})
+
+test("whatever is pressed, one sound plays and every set joins on a phrase line", () => {
+  for (let seed = 1; seed <= 400; seed++) {
+    let last = seed
+    const random = () => (last = (last * 1_664_525 + 1_013_904_223) % 2 ** 32) / 2 ** 32
+    const { engine } = setUpTwo()
+    now = 10 + random() * 30
+    const pressed: string[] = []
+    const heard = (at: number) => Source.all.filter((s) => s.volume(at) > 0.2).length
+    for (let i = 0; i < 6; i++) {
+      const pick = random()
+      let press = "lead"
+      if (engine.mode === "paused") press = "resume"
+      else if (engine.mode === "drop") press = "startRest"
+      else if (engine.mode === "lead") press = pick < 0.5 ? "cancel" : "arrive"
+      else if (pick < 0.3) press = "choose"
+      else if (pick < 0.45) press = "seek"
+      else if (pick < 0.55) press = "back"
+      else if (pick < 0.62) press = "pause"
+      if (press === "arrive") now = engine.dropAt + 0.01
+      pressed.push(`${press} at ${now.toFixed(2)}`)
+      const about = `seed ${seed}: ${pressed.join(", ")}`
+      if (press === "resume") engine.resume()
+      else if (press === "startRest") engine.startRest()
+      else if (press === "cancel") engine.cancel()
+      else if (press === "arrive") engine.arrive()
+      else if (press === "choose") engine.choose(random() < 0.5 ? 0 : 1)
+      else if (press === "seek") engine.seek(random() * 118)
+      else if (press === "back") engine.back()
+      else if (press === "pause") engine.pause()
+      else {
+        const least = 10 + Math.floor(random() * 8) * 5
+        engine.lead(least)
+        const off = joinsAt(engine) / 4
+        expect(Math.abs(off - Math.round(off)), about).toBeLessThan(0.01)
+        expect(engine.dropAt - now, about).toBeGreaterThan(least - 0.01)
+      }
+      // Two may blend for a moment, but not for longer.
+      for (const later of [0.15, 0.4, 1, 1.7]) {
+        const both = [heard(now + later), heard(now + later + 0.08)]
+        expect(Math.min(...both), about).toBeLessThanOrEqual(1)
+        if (engine.mode !== "paused") expect(Math.max(...both), about).toBeGreaterThan(0)
+      }
+      now += random() < 0.5 ? random() * 2 : random() * 15
+    }
+  }
 })

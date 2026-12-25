@@ -23,6 +23,8 @@ type Voice = {
 const LEVEL = 0.85
 const SHORT = 0.05
 const CLICK = 0.012
+/** Moments closer than this are the same one, after rounding. */
+const HAIR = 1e-4
 
 /** How loud a voice is at a moment. */
 function levelOf(v: Voice, at: number) {
@@ -49,10 +51,10 @@ export class Engine {
   spectrum: Spectrum | undefined
   private ctx: AudioContext | undefined
   private audio: AudioBuffer | undefined
-  private a: Voice | undefined
-  /** What plays until `a` takes over, when a lead-in goes back to the rest loop. */
-  private out: Voice | undefined
-  private b: Voice | undefined
+  /** What is heard and what comes after it. Each voice takes over from the one before, at its `at`. */
+  private line: Voice[] = []
+  /** The last rest loop that was planned, which may still wait for a bar line. */
+  private resting: Voice | undefined
   /** Everything that sounds or is going to, also what is fading out after a newer track took over. */
   private readonly voices = new Set<Voice>()
   private timer = 0
@@ -82,7 +84,8 @@ export class Engine {
       const ctx = new AudioContext({ latencyHint: "interactive" })
       ctx.addEventListener("statechange", () => this.stateChanged(ctx.state === "running"))
       document.addEventListener("visibilitychange", () => {
-        if (this.interrupted && !document.hidden) void ctx.resume()
+        // A track that came during a call is not paused, but may not be heard either.
+        if (!document.hidden && (this.interrupted || this.mode !== "paused")) void ctx.resume()
       })
       this.ctx = ctx
     }
@@ -95,7 +98,7 @@ export class Engine {
     if (running && this.interrupted) {
       this.interrupted = false
       this.goOn()
-    } else if (!running && this.a) {
+    } else if (!running && this.line.length > 0) {
       this.pause()
       this.interrupted = true
     }
@@ -119,7 +122,7 @@ export class Engine {
     let buffer = this.audio
     if (loop) {
       // Repeating the whole track needs no blend, and would copy all of it.
-      if (loop[0] > 0) [buffer, origin] = this.cut(this.audio, Math.min(off, loop[0]), loop)
+      if (loop[0] > 0) [buffer, origin] = this.trim(this.audio, Math.min(off, loop[0]), loop)
       src.loop = true
       src.loopStart = Math.max(0, loop[0] - origin)
       src.loopEnd = loop[1] - origin
@@ -138,7 +141,7 @@ export class Engine {
     return voice
   }
 
-  private cut(audio: AudioBuffer, from: number, loop: Span): [AudioBuffer, origin: number] {
+  private trim(audio: AudioBuffer, from: number, loop: Span): [AudioBuffer, origin: number] {
     const rate = audio.sampleRate
     const first = Math.floor(from * rate)
     const start = Math.round(loop[0] * rate)
@@ -173,19 +176,25 @@ export class Engine {
     v.src.stop(from + fade + 0.02)
   }
 
-  /** Silences what has been scheduled but not heard yet. */
-  private dropUnheard() {
-    if (this.out) {
-      if (this.a && this.a.at > this.now) {
-        this.a.src.stop()
-        this.a = this.out
-      }
-      this.out = undefined
-    }
-    if (this.b && this.b.at > this.now) {
-      this.b.src.stop()
-      this.b = undefined
-    }
+  /** Ends what is heard at a moment, and drops what was going to take over from then on. */
+  private cut(at: number, fade?: number) {
+    for (const v of this.line) if (v.at >= at - HAIR) v.src.stop()
+    this.line = this.line.filter((v) => v.at < at - HAIR)
+    this.end(this.line.at(-1), at, fade)
+    // What the ears have heard the last of. With Bluetooth, that is later than now.
+    const heard = this.heard(this.now - this.delay)
+    if (heard) this.line = this.line.slice(this.line.indexOf(heard))
+  }
+
+  /** Lets a voice take over when it starts. */
+  private follow(v: Voice | undefined, fade?: number) {
+    if (!v) return
+    this.cut(v.at, fade)
+    this.line.push(v)
+  }
+
+  private heard(at: number) {
+    return this.line.findLast((v) => v.at <= at) ?? this.line[0]
   }
 
   private where(v: Voice, at: number) {
@@ -196,27 +205,26 @@ export class Engine {
   }
 
   /** What is playing on the way to the first rest loop, if it is not there yet. */
-  before(sec: number) {
-    if (this.mode !== "rest" || sec >= this.span(this.drop.rest)[0]) return undefined
+  before(at = this.now) {
+    // Until the next bar line, it can still be another part that is heard.
+    if (this.mode !== "rest" || this.heard(at) !== this.line.at(-1)) return undefined
+    const sec = this.pos(at)
+    if (sec >= this.span(this.drop.rest)[0]) return undefined
     return sec < barAt(this.track, this.track.intro?.[1] ?? 0) ? "Intro" : "Verse"
   }
 
   /** Position in the track, in seconds, as heard now. */
   pos(at = this.now) {
-    if (this.b && at >= this.b.at) return this.where(this.b, at)
-    if (this.out && this.a && at < this.a.at) return this.where(this.out, at)
-    if (this.a) return this.where(this.a, at)
-    return this.span(this.drop.rest)[0]
+    const v = this.heard(at)
+    return v ? this.where(v, at) : this.span(this.drop.rest)[0]
   }
 
   /** Plays the rest loop, or from somewhere before it and on into it. */
   private rest(at: number, fade: number, from?: number) {
     clearTimeout(this.timer)
-    this.end(this.a, at, fade)
-    this.end(this.b, at, fade)
-    this.out = this.b = undefined
     const loop = this.span(this.drop.rest)
-    this.a = this.voice(at, from ?? loop[0], loop, fade)
+    this.resting = this.voice(at, from ?? loop[0], loop, fade)
+    this.follow(this.resting, fade)
     this.mode = "rest"
     this.changed()
   }
@@ -224,13 +232,11 @@ export class Engine {
   play(track: Track, audio: AudioBuffer) {
     this.unlock()
     this.interrupted = false
-    const fresh = !this.a
+    const fresh = this.line.length === 0
     const at = this.now + 0.06
-    this.dropUnheard()
     const start = entry(track, track.intro, track.drops[0].rest)
-    this.end(this.a, at, start.fade)
-    this.end(this.b, at, start.fade)
-    this.a = this.b = undefined
+    this.cut(at, start.fade)
+    this.line = []
     this.track = track
     this.chosen = 0
     this.audio = audio
@@ -238,26 +244,34 @@ export class Engine {
   }
 
   plan(target: number) {
-    return planLeadIn(this.track, this.drop, this.pos(), target, this.mode !== "free")
+    // What the set starts from may itself still wait for a bar line.
+    const from = Math.max(this.now, this.line.at(-1)?.at ?? 0)
+    const wait = from - this.now
+    const looping = this.mode !== "free"
+    const plan = planLeadIn(this.track, this.drop, this.pos(from), target - wait, looping)
+    return {
+      ...plan,
+      join: wait + plan.join,
+      drop: wait + plan.drop,
+      back: plan.back === undefined ? undefined : wait + plan.back,
+    }
   }
 
   lead(target: number) {
-    if (!this.a || (this.mode !== "rest" && this.mode !== "free")) return
+    const last = this.line.at(-1)
+    if (!last || (this.mode !== "rest" && this.mode !== "free")) return
     const plan = this.plan(target)
     this.dropFrom = this.now
     this.joinAt = this.now + plan.join
     this.dropAt = this.now + plan.drop
-    if (this.mode === "free") this.a.src.loop = false
+    if (this.mode === "free") last.src.loop = false
     if (plan.back !== undefined) {
       const at = this.now + plan.back
       const loop = this.span(this.drop.rest)
-      this.end(this.a, at)
-      this.out = this.a
-      this.a = this.voice(at, loop[0], loop)
+      this.follow(this.voice(at, loop[0], loop))
     }
-    this.end(this.a, this.joinAt)
     const from = barAt(this.track, this.drop.build[0] + plan.skip)
-    this.b = this.voice(this.joinAt, from, this.span(this.drop.section))
+    this.follow(this.voice(this.joinAt, from, this.span(this.drop.section)))
     this.mode = "lead"
     this.listen()
     clearTimeout(this.timer)
@@ -293,13 +307,20 @@ export class Engine {
   }
 
   private nextBar() {
-    return this.now + untilBar(this.track, this.pos())
+    const from = Math.max(this.now, this.line[0]?.at ?? 0)
+    return from + untilBar(this.track, this.pos(from))
   }
 
   cancel() {
     if (this.mode !== "lead") return
-    if (!this.a || this.now >= this.joinAt - SHORT) {
+    if (this.line.length === 0 || this.now >= this.joinAt - SHORT) {
       this.rest(this.nextBar(), SHORT)
+      return
+    }
+    const { resting: coming } = this
+    if (coming && coming.at > this.now && this.line.includes(coming)) {
+      // It was on its way to the rest loop when the set was started, and still is.
+      this.rest(coming.at, SHORT, coming.off)
       return
     }
     // The build-up has not started, so carry on from here as if nothing happened.
@@ -308,9 +329,7 @@ export class Engine {
     const loop = this.span(this.drop.rest)
     const resting = off < loop[1]
     clearTimeout(this.timer)
-    this.dropUnheard()
-    this.end(this.a, at)
-    this.a = this.voice(at, off + 0.02, resting ? loop : undefined)
+    this.follow(this.voice(at, off + 0.02, resting ? loop : undefined))
     this.mode = resting ? "rest" : "free"
     this.changed()
   }
@@ -355,8 +374,9 @@ export class Engine {
     this.chosen = this.meant(sec)
     const loop = this.span(this.drop.rest)
     const resting = sec >= loop[0] && sec < loop[1]
-    this.end(this.a, at)
-    this.a = this.voice(at, sec, resting ? loop : [0, this.track.duration])
+    this.follow(this.voice(at, sec, resting ? loop : [0, this.track.duration]))
+    // The playhead goes where it was put at once, also when the ears are behind.
+    this.line = this.line.slice(-1)
     this.mode = resting ? "rest" : "free"
     this.changed()
   }
@@ -365,7 +385,7 @@ export class Engine {
     this.interrupted = false
     clearTimeout(this.timer)
     for (const voice of this.voices) this.end(voice, this.now, 0.08)
-    this.a = this.b = this.out = undefined
+    this.line = []
     this.mode = "paused"
     this.changed()
   }
