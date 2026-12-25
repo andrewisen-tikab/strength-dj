@@ -33,7 +33,7 @@ that the test moves). Add cases here first. A rule that can be tested here shoul
 
 `player/e2e/player.e2e.ts` starts its own dev server and a hidden, muted Chrome the size of a phone, and uses real
 touches. It searches with a typo, changes the lead-in and reloads, plays, starts and cancels a set, checks that the drop
-lands when promised, starts the rest, pauses, swipes, and picks another track during a lead-in. It fails on any error thrown on the page.
+lands when promised, starts the rest, pauses, swipes, and picks another track during a lead-in and before a pause. It fails on any error thrown on the page.
 
 - It needs Google Chrome or Chromium. Set `CHROME` if it is somewhere unusual.
 - It always uses the ten invented tracks from `public/`, through `STRENGTH_DJ_DEMO=1`, even when `music/` has real ones.

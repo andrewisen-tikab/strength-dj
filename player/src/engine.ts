@@ -62,6 +62,8 @@ export class Engine {
   constructor(
     public track: Track,
     private changed: () => void,
+    /** Goes on after the phone has stopped the audio. */
+    private goOn: () => void = () => this.resume(),
   ) {}
 
   get now() {
@@ -92,7 +94,7 @@ export class Engine {
   private stateChanged(running: boolean) {
     if (running && this.interrupted) {
       this.interrupted = false
-      this.resume()
+      this.goOn()
     } else if (!running && this.a) {
       this.pause()
       this.interrupted = true
@@ -160,9 +162,13 @@ export class Engine {
     // It is silent by then already.
     if (v.ending && v.ending.at + v.ending.fade <= from) return
     const level = levelOf(v, from)
+    const before = v.ending && v.ending.at < from ? v.ending : undefined
     v.ending = { at: from, fade, level }
+    // This also cancels a fade that is under way, so that one is led to where it was by then.
+    const fading = from > v.from && (from <= v.from + v.fade || before !== undefined)
     g.cancelScheduledValues(from)
-    g.setValueAtTime(level, from)
+    if (fading) g.linearRampToValueAtTime(level, from)
+    else g.setValueAtTime(level, from)
     g.linearRampToValueAtTime(0, from + fade)
     v.src.stop(from + fade + 0.02)
   }
@@ -217,6 +223,7 @@ export class Engine {
 
   play(track: Track, audio: AudioBuffer) {
     this.unlock()
+    this.interrupted = false
     const fresh = !this.a
     const at = this.now + 0.06
     this.dropUnheard()

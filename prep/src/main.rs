@@ -7,6 +7,7 @@ mod decode;
 mod export;
 mod follow;
 mod grid;
+mod importing;
 mod parts;
 mod search;
 mod store;

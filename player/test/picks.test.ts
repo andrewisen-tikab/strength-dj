@@ -187,3 +187,27 @@ test("letting go of a track stops it from playing, and is no failure", async () 
   expect(picks.pending).toBeUndefined()
   expect(picks.loading).toBeUndefined()
 })
+
+test("a pause ends the set, so resuming goes on to the track that was next", async () => {
+  const { picks, world, arrives } = setUp(true)
+  void picks.queue(chalk)
+  await arrives()
+  world.lifting = false // Paused.
+  picks.leave(() => world.played.push("resumed"))
+  await settle()
+  expect(world.played).toEqual(["Chalk"])
+  expect(picks.next).toBeUndefined()
+})
+
+test("another track picked while paused replaces the one that was next", async () => {
+  const { picks, world, arrives, stops } = setUp(true)
+  void picks.queue(chalk)
+  await arrives()
+  world.lifting = false // Paused.
+  void picks.start(grip)
+  await arrives()
+  expect(world.played).toEqual(["Grip"])
+  world.lifting = true
+  await stops()
+  expect(world.played).toEqual(["Grip"])
+})

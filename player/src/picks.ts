@@ -60,9 +60,13 @@ export class Picks<Audio> {
   /** Plays a track as soon as it is here. */
   async start(track: Track) {
     const ready = this.needs.ready(track)
-    if (!ready && !this.needs.lifting()) {
-      this.needs.coming(track)
-      this.pending = track
+    if (!this.needs.lifting()) {
+      // A set can also end with a pause, and then this replaces what was picked in it.
+      this.next = undefined
+      if (!ready) {
+        this.needs.coming(track)
+        this.pending = track
+      }
     }
     const began = performance.now()
     const { audio } = await this.fetch(track)
@@ -100,7 +104,7 @@ export class Picks<Audio> {
     this.changed()
   }
 
-  /** Leaves the lead-in or set, for the next track if one was picked. */
+  /** Leaves the lead-in or set, or a pause in one, for the next track if one was picked. */
   leave(stay: () => void) {
     const { next } = this
     this.next = undefined

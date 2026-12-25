@@ -3,8 +3,10 @@
 import { dirname, join } from "node:path"
 import { Readable, Writable } from "node:stream"
 
-import { Client, FTPError } from "basic-ftp"
+import { Client } from "basic-ftp"
 import { z } from "zod"
+
+import { isMissing, removeAll } from "./clean-up"
 
 const Env = z.object({
   /** Where the site is opened, such as https://music.example.com. */
@@ -19,8 +21,6 @@ type Manifest = z.infer<typeof Manifest>
 const MANIFEST = ".deployed.json"
 /** How many files go up before the server's list of them is updated, so that a stop loses little. */
 const BATCH = 10
-/** The server's answer when a file is not there. */
-const MISSING = 550
 
 function stop(message: string): never {
   console.error(message)
@@ -61,7 +61,7 @@ async function recall(): Promise<Manifest> {
   try {
     await ftp.downloadTo(into, MANIFEST)
   } catch (error) {
-    if (error instanceof FTPError && error.code === MISSING) return {}
+    if (isMissing(error)) return {}
     throw error
   }
   return Manifest.parse(JSON.parse(Buffer.concat(parts).toString()))
@@ -101,7 +101,7 @@ try {
 
   // Only takes away what an earlier deploy put there.
   const gone = Object.keys(before).filter((path) => !(path in now))
-  for (const path of gone) await ftp.remove(`/${path}`)
+  await removeAll(gone, (path) => ftp.remove(`/${path}`))
   if (gone.length > 0) await remember(now)
 } catch (error) {
   const why = error instanceof Error ? error.message : String(error)

@@ -231,6 +231,17 @@ step("plays a track that was picked during a lead-in once it is cancelled", asyn
   expect(await phone.text()).not.toContain("Couldn’t load")
 })
 
+step("resumes into a track that was picked before a pause", async () => {
+  await phone.tap("Start set")
+  await mode("lead")
+  await phone.tap("Chalk")
+  await phone.tap("Pause")
+  await mode("paused")
+  expect((await state()).title).toBe("Long Pause")
+  await phone.tap("Resume")
+  await phone.sees(`engine.track.title === "Chalk" && engine.mode === "rest"`)
+})
+
 step("nothing went wrong on the page", () => {
   expect(phone.errors).toEqual([])
 })

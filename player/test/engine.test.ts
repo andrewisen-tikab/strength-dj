@@ -70,6 +70,7 @@ class FakeBuffer {
 class FakeContext {
   destination = {}
   state = "running"
+  static turn: (state: string) => void = () => undefined
   get currentTime() {
     return now
   }
@@ -79,7 +80,12 @@ class FakeContext {
   createGain() {
     return { gain: new Param(), connect: () => undefined }
   }
-  addEventListener() {}
+  addEventListener(_: string, heard: () => void) {
+    FakeContext.turn = (state) => {
+      this.state = state
+      heard()
+    }
+  }
   resume() {
     return Promise.resolve()
   }
@@ -191,4 +197,61 @@ test("cancelling a lead-in keeps the rest loop at the same volume", () => {
   engine.cancel()
   expect(engine.mode).toBe("rest")
   for (const later of [0.1, 1, 10, 60]) expect(loudness(now + later)).toBeCloseTo(0.85)
+})
+
+test("a new track goes on fading in when a drop is chosen before the next bar", () => {
+  const { engine, play, loudness } = setUp()
+  play(1)
+  now = 20
+  play(2)
+  now = 20.5
+  const was = loudness(now)
+  engine.back()
+  for (const later of [0.05, 0.2, 0.5, 1]) expect(loudness(now + later)).toBeGreaterThan(was * 0.9)
+  expect(jump(loudness, now, now + 3)).toBeLessThan(0.05)
+})
+
+test("a new track goes on fading in when a set is started", () => {
+  const { engine, play } = setUp()
+  play(1)
+  now = 20
+  play(2)
+  const newest = Source.all.at(-1)
+  now = 20.5
+  engine.lead(10)
+  const was = newest?.volume(now) ?? 0
+  expect(engine.joinAt).toBeLessThan(25)
+  for (const later of [0.1, 0.5, 1]) expect(newest?.volume(now + later) ?? 0).toBeGreaterThan(was)
+})
+
+test("a fade that ends exactly where the next begins is kept", () => {
+  const { engine, play } = setUp()
+  play(1)
+  now = 20
+  play(2)
+  const newest = Source.all.at(-1)
+  // The fade takes as long as the end of the intro, four seconds.
+  now = 20.06
+  engine.lead(4)
+  expect(newest?.volume(now + 2) ?? 0).toBeGreaterThan(0.2)
+})
+
+test("goes on by itself after a phone call, in the way it was told to", () => {
+  now = 0
+  let wentOn = 0
+  const engine = new Engine(
+    track(0),
+    () => undefined,
+    () => wentOn++,
+  )
+  engine.play(track(1), new AudioBuffer({ length: 16_000, sampleRate: 100 }))
+  FakeContext.turn("interrupted")
+  expect(engine.mode).toBe("paused")
+  FakeContext.turn("running")
+  expect(wentOn).toBe(1)
+  // Only once, and not after a pause by the user.
+  FakeContext.turn("running")
+  engine.pause()
+  FakeContext.turn("running")
+  expect(wentOn).toBe(1)
 })
