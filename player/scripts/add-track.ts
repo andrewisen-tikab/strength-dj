@@ -9,34 +9,51 @@ import { $ } from "bun"
 import { parseBuffer, selectCover } from "music-metadata"
 import { z } from "zod"
 
-import { barAt, barSec } from "../src/lead-in"
+import { barAt, barOf, tempoText } from "../src/lead-in"
 import { Library, Track } from "../src/schema"
 import { measure } from "../src/sketch"
 import { nearestHit, readWav } from "./audio"
+import { gridFrom } from "./grid"
 
 const USAGE = `Usage: bun run add-track <file.mp3> --rest 0:30 --build 1:15 --drop 1:30.2 [options]
 
 Give times as minutes:seconds. Only the drop needs care: the beatgrid is lined up with it.
+For more drops, repeat --build and --drop in order. Repeat --rest too, or they share the last one.
 
-  --bpm 128         Tempo. Needed unless the file is tagged with it
-  --rest-bars 16    Length of the rest loop, in whole phrases of 4 bars
-  --drop-bars 16    Length of the drop section, in whole phrases of 4 bars
+  --bpm 128         Tempo at the start. Needed unless the file is tagged with it
+  --tempo 1:36.5=96 Where the tempo changes: the first beat of the first bar at the new one.
+                    Repeat it for each change
+  --first-beat 0.1  First beat of any bar before the first change, if the drop comes after it
+  --rest-bars 16    Length of the rest loop, in whole phrases of 4 bars. Repeat it for each drop
+  --drop-bars 16    Length of the drop section, in the same way
   --title, --artist Replace what the file is tagged with
   --cover art.jpg   Picture to use instead of the artwork in the file
-  --exact           Use the drop time as given, without moving it onto the nearest hit`
+  --exact           Use the drop and tempo times as given, without moving them onto the nearest hit`
 
 const Time = z
   .string()
   .regex(/^(\d+:)?\d+(\.\d+)?$/, "Use minutes:seconds, such as 1:30.2")
   .transform((text) => text.split(":").reduce((sum, part) => sum * 60 + Number(part), 0))
+const Bpm = z.coerce.number<string>().positive()
+/** A time and the tempo from then on, such as 1:36.5=96. */
+const Change = z
+  .string()
+  .transform((text) => {
+    const [at, bpm] = text.split("=")
+    return { at, bpm }
+  })
+  .pipe(z.object({ at: Time, bpm: Bpm }))
+const Lengths = z.tuple([z.coerce.number()], z.coerce.number()).default([16])
 const Options = z.object({
   file: z.string().regex(/\.mp3$/i, "Give the path of an MP3 file"),
-  rest: Time,
-  build: Time,
-  drop: Time,
+  rest: z.tuple([Time], Time),
+  build: z.tuple([Time], Time),
+  drop: z.tuple([Time], Time),
   bpm: z.coerce.number().optional(),
-  "rest-bars": z.coerce.number().default(16),
-  "drop-bars": z.coerce.number().default(16),
+  tempo: z.array(Change).default([]),
+  "first-beat": Time.optional(),
+  "rest-bars": Lengths,
+  "drop-bars": Lengths,
   title: z.string().optional(),
   artist: z.string().optional(),
   cover: z.string().optional(),
@@ -55,16 +72,19 @@ function stop(message: string): never {
 
 function readOptions() {
   const text = { type: "string" } as const
+  const several = { type: "string", multiple: true } as const
   try {
     const { values, positionals } = parseArgs({
       allowPositionals: true,
       options: {
-        rest: text,
-        build: text,
-        drop: text,
+        rest: several,
+        build: several,
+        drop: several,
         bpm: text,
-        "rest-bars": text,
-        "drop-bars": text,
+        tempo: several,
+        "first-beat": text,
+        "rest-bars": several,
+        "drop-bars": several,
         title: text,
         artist: text,
         cover: text,
@@ -82,7 +102,11 @@ function readOptions() {
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;")
 
+/** The one given for a drop, or else the last one given. */
+const nth = <T>(all: readonly [T, ...T[]], i: number) => all[i] ?? all.at(-1) ?? all[0]
+
 const options = readOptions()
+if (options.build.length !== options.drop.length) stop("Give one --build for each --drop.")
 const source = Bun.file(options.file)
 if (!(await source.exists())) stop(`There is no file at ${options.file}`)
 const picture = options.cover === undefined ? undefined : Bun.file(options.cover)
@@ -109,10 +133,18 @@ try {
   await $`afconvert -f WAVE -d LEI16@44100 -c 1 ${options.file} ${wav}`.quiet()
   const { samples, rate } = readWav(await Bun.file(wav).arrayBuffer())
 
-  const drop = options.exact ? options.drop : nearestHit(samples, rate, options.drop)
-  const tempo = { bpm, firstBeat: drop % barSec({ bpm }) }
-  const bar = (sec: number) => Math.max(0, Math.round((sec - tempo.firstBeat) / barSec(tempo)))
-  const [restBar, buildBar, dropBar] = [bar(options.rest), bar(options.build), bar(drop)]
+  const hit = (sec: number) => (options.exact ? sec : nearestHit(samples, rate, sec))
+  const changes = options.tempo.map((t) => ({ ...t, at: hit(t.at) }))
+  const grid = gridFrom(bpm, changes, hit(options["first-beat"] ?? options.drop[0]))
+  const bar = (sec: number) => Math.max(0, Math.round(barOf({ grid }, sec)))
+  const drops = options.drop.map((drop, i) => {
+    const [rest, section] = [bar(nth(options.rest, i)), bar(drop)]
+    return {
+      rest: [rest, rest + nth(options["rest-bars"], i)],
+      build: [bar(nth(options.build, i)), section],
+      section: [section, section + nth(options["drop-bars"], i)],
+    }
+  })
 
   const libraryFile = Bun.file(join(music, "library.json"))
   const saved: unknown = (await libraryFile.exists()) ? await libraryFile.json() : undefined
@@ -144,11 +176,9 @@ try {
     id: old?.id ?? Math.max(-1, ...tracks.map((t) => t.id)) + 1,
     title,
     artist,
-    ...tempo,
+    grid,
     duration: samples.length / rate,
-    rest: [restBar, restBar + options["rest-bars"]],
-    build: [buildBar, dropBar],
-    drop: [dropBar, dropBar + options["drop-bars"]],
+    drops,
     cover: `./${cover}`,
     thumb: `./${thumb}`,
     color,
@@ -162,17 +192,20 @@ try {
 
   const all = old ? tracks.map((t) => (t === old ? track.data : t)) : [...tracks, track.data]
   await Bun.write(join(music, src), bytes)
-  await Bun.write(libraryFile, JSON.stringify(Library.parse({ version: 1, tracks: all })))
+  await Bun.write(libraryFile, JSON.stringify(Library.parse({ version: 2, tracks: all })))
 
   const time = (n: number) => {
-    const sec = barAt(tempo, n)
+    const sec = barAt({ grid }, n)
     return `${Math.floor(sec / 60)}:${(sec % 60).toFixed(2).padStart(5, "0")}`
   }
-  const { rest, build, drop: section } = track.data
-  console.log(`${old ? "Updated" : "Added"} ${title} by ${artist}, ${bpm} BPM
-  Rest loop     ${time(rest[0])} to ${time(rest[1])}
-  Build-up      ${time(build[0])} to ${time(build[1])}
-  Drop section  ${time(section[0])} to ${time(section[1])}`)
+  const from = ([a, b]: readonly [number, number]) => `${time(a)} to ${time(b)}`
+  console.log(`${old ? "Updated" : "Added"} ${title} by ${artist}, ${tempoText(track.data)}`)
+  for (const t of grid.slice(1)) console.log(`  ${t.bpm} BPM from ${time(t.bar)}`)
+  for (const [i, d] of track.data.drops.entries())
+    console.log(`  Drop ${i + 1}
+    Rest loop     ${from(d.rest)}
+    Build-up      ${from(d.build)}
+    Drop section  ${from(d.section)}`)
 } finally {
   await rm(work, { recursive: true, force: true })
 }

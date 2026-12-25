@@ -1,5 +1,5 @@
 // Makes stand-in tracks in code, so there is real audio to loop. Exported MP3s replace this.
-import { BARS_PER_PHRASE, phraseSec } from "./lead-in"
+import { BARS_PER_PHRASE, barSec } from "./lead-in"
 import type { Part, SketchAudio, Track } from "./schema"
 
 export const SKETCH_RATE = 32000
@@ -14,15 +14,15 @@ const BASS_LINES = [
 const phrases = ([from, to]: Part) => [from / BARS_PER_PHRASE, to / BARS_PER_PHRASE] as const
 
 export function sketch(
-  t: Pick<Track, "id" | "bpm" | "rest" | "build">,
+  { id, grid: [tempo], drops: [first] }: Pick<Track, "id" | "grid" | "drops">,
   s: SketchAudio,
 ): Float32Array<ArrayBuffer> {
-  const beat = (60 / t.bpm) * SR
-  const n = Math.round(s.phrases * phraseSec(t) * SR)
-  const rest = phrases(t.rest)
-  const build1 = phrases(t.build)
+  const beat = (60 / tempo.bpm) * SR
+  const n = Math.round(s.phrases * BARS_PER_PHRASE * barSec(tempo) * SR)
+  const rest = phrases(first.rest)
+  const build1 = phrases(first.build)
   const out = new Float32Array(n)
-  let seed = 7 + t.id * 131
+  let seed = 7 + id * 131
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1
   const shot = (sec: number, f: (sec: number) => number) =>
     Float32Array.from({ length: Math.round(sec * SR) }, (_, i) => f(i / SR))

@@ -1,23 +1,52 @@
 export const BARS_PER_PHRASE = 4
-type Tempo = { bpm: number }
-type Bars = readonly [from: number, to: number]
+/** From this bar on, which starts `at` seconds into the audio, the track runs at `bpm`. */
+export type Tempo = { bar: number; at: number; bpm: number }
+/** The beatgrid: at least one tempo, in order. */
+export type Gridded = { grid: readonly [Tempo, ...Tempo[]] }
+export type Bars = readonly [from: number, to: number]
 
-export const barSec = (t: Tempo) => (4 * 60) / t.bpm
-export const phraseSec = (t: Tempo) => BARS_PER_PHRASE * barSec(t)
+export const barSec = (t: { bpm: number }) => (4 * 60) / t.bpm
+
+const tempoWhere = ({ grid }: Gridded, reached: (t: Tempo) => boolean) =>
+  grid.findLast(reached) ?? grid[0]
 /** Where a bar starts, in seconds from the start of the audio. */
-export const barAt = (t: Tempo & { firstBeat: number }, bar: number) =>
-  t.firstBeat + bar * barSec(t)
-/** Seconds until the next line, when lines are `every` seconds apart and one falls at zero. */
-export const untilLine = (position: number, every: number) =>
-  (every - (((position % every) + every) % every)) % every
+export function barAt(track: Gridded, bar: number) {
+  const tempo = tempoWhere(track, (t) => t.bar <= bar)
+  return tempo.at + (bar - tempo.bar) * barSec(tempo)
+}
+/** The bar at a moment, counting the part of it that has passed. */
+export function barOf(track: Gridded, sec: number) {
+  const tempo = tempoWhere(track, (t) => t.at <= sec)
+  const next = track.grid[track.grid.indexOf(tempo) + 1]
+  // A tempo change can come a little later than the bars before it add up to.
+  return Math.min(tempo.bar + (sec - tempo.at) / barSec(tempo), next?.bar ?? Infinity)
+}
+/** How long some bars last. */
+export const lasts = (track: Gridded, [from, to]: Bars) => barAt(track, to) - barAt(track, from)
+/** Rounding can put a moment on a line a hair before or after it. */
+const HAIR = 1e-6
+/** The first line at or after a bar, when lines are `every` bars apart and one falls on `origin`. */
+const lineFrom = (bar: number, every: number, origin = 0) =>
+  origin + Math.ceil((bar - origin) / every - HAIR) * every
+/** Seconds until the next bar line. */
+export const untilBar = (track: Gridded, sec: number) =>
+  Math.max(0, barAt(track, lineFrom(barOf(track, sec), 1)) - sec)
 
 const BEATS = [0, 1, 2, 3] as const
 /** How hard each beat of the bar is still ringing: 1 as it hits, then down towards 0. */
-export function beats(track: Tempo & { firstBeat: number }, position: number) {
-  const beat = ((position - track.firstBeat) / barSec(track)) * BEATS.length
-  return BEATS.map((i) =>
-    Math.exp(-1.8 * ((BEATS.length - untilLine(beat - i, BEATS.length)) % BEATS.length)),
-  )
+export function beats(track: Gridded, position: number) {
+  const beat = barOf(track, position) * BEATS.length
+  return BEATS.map((i) => {
+    const since = (beat - i) % BEATS.length
+    return Math.exp(-1.8 * (since < 0 ? since + BEATS.length : since))
+  })
+}
+
+/** The slowest and fastest tempo, such as "128 BPM" or "93–128 BPM". */
+export function tempoText({ grid }: Gridded) {
+  const all = grid.map((t) => Math.round(t.bpm))
+  const [low, high] = [Math.min(...all), Math.max(...all)]
+  return `${low === high ? low : `${low}–${high}`} BPM`
 }
 
 export type Plan = {
@@ -34,23 +63,31 @@ const TOO_SOON = 0.15
 
 /**
  * Leaves the rest loop on the next phrase line, so that Start set is heard almost at once.
- * `position` is in seconds from the start of the rest loop, which is where its phrases count from.
+ * `position` is in seconds in the track. Phrases count from the start of the rest loop, which
+ * starts over at its end if `looping`.
  * `longest` only matters for a build-up that lasts longer, which is entered partway.
  */
 export function planLeadIn(
-  track: Tempo & { build: Bars },
+  track: Gridded,
+  { rest, build }: { rest: Bars; build: Bars },
   position: number,
   longest: number,
+  looping: boolean,
 ): Plan {
-  const phrase = phraseSec(track)
-  const bars = track.build[1] - track.build[0]
-  const line = untilLine(position, phrase)
-  const join = line < TOO_SOON ? line + phrase : line
+  const line = lineFrom(barOf(track, position), BARS_PER_PHRASE, rest[0])
+  let join = Math.max(0, barAt(track, line) - position)
+  if (join < TOO_SOON) {
+    const from = looping && line >= rest[1] ? rest[0] : line
+    join += lasts(track, [from, from + BARS_PER_PHRASE])
+  }
   // Whole phrases before the drop, so that the build-up still starts on a phrase line.
-  const whole = Math.floor(bars / BARS_PER_PHRASE)
-  const long = bars * barSec(track) > longest && whole > 0
-  const keep = long
-    ? BARS_PER_PHRASE * Math.max(1, Math.min(whole, Math.floor(longest / phrase)))
-    : bars
-  return { join, drop: join + keep * barSec(track), skip: bars - keep }
+  let from = build[0]
+  if (lasts(track, build) > longest) {
+    from = lineFrom(build[0], BARS_PER_PHRASE, build[1])
+    while (from + BARS_PER_PHRASE < build[1] && lasts(track, [from, build[1]]) > longest)
+      from += BARS_PER_PHRASE
+    // Shorter than a phrase, so there is no line to enter it on.
+    if (from >= build[1]) from = build[0]
+  }
+  return { join, drop: join + lasts(track, [from, build[1]]), skip: from - build[0] }
 }

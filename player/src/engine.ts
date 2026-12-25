@@ -1,7 +1,7 @@
 // Plays a track as rest loop -> build-up -> drop section (looped), joining only on phrase lines.
-import { barAt, barSec, planLeadIn, untilLine } from "./lead-in"
+import { barAt, type Bars, planLeadIn, untilBar } from "./lead-in"
 import { cutLoop } from "./loop"
-import type { Track } from "./schema"
+import type { Drop, Track } from "./schema"
 
 export type Mode = "rest" | "free" | "lead" | "drop" | "paused"
 /** Seconds in the track. */
@@ -29,6 +29,8 @@ function playInBackground() {
 
 export class Engine {
   mode: Mode = "rest"
+  /** Which of the track's drops the next set leads to, or the current one is on. */
+  chosen = 0
   joinAt = 0
   dropAt = 0
   dropFrom = 0
@@ -79,7 +81,11 @@ export class Engine {
     }
   }
 
-  private span([from, to]: Track["rest"]): Span {
+  get drop(): Drop {
+    return this.track.drops[this.chosen] ?? this.track.drops[0]
+  }
+
+  private span([from, to]: Bars): Span {
     return [barAt(this.track, from), barAt(this.track, to)]
   }
 
@@ -155,7 +161,7 @@ export class Engine {
   pos(at = this.now) {
     if (this.b && at >= this.b.at) return this.where(this.b, at)
     if (this.a) return this.where(this.a, at)
-    return this.span(this.track.rest)[0]
+    return this.span(this.drop.rest)[0]
   }
 
   private rest(at: number, fade: number) {
@@ -163,7 +169,7 @@ export class Engine {
     this.end(this.a, at, fade)
     this.end(this.b, at, fade)
     this.b = undefined
-    const loop = this.span(this.track.rest)
+    const loop = this.span(this.drop.rest)
     this.a = this.voice(at, loop[0], loop, fade)
     this.mode = "rest"
     this.changed()
@@ -178,12 +184,13 @@ export class Engine {
     this.end(this.b, at, CROSSFADE)
     this.a = this.b = undefined
     this.track = track
+    this.chosen = 0
     this.audio = audio
     this.rest(at, fresh ? SHORT : CROSSFADE)
   }
 
   plan(target: number) {
-    return planLeadIn(this.track, this.pos() - this.span(this.track.rest)[0], target)
+    return planLeadIn(this.track, this.drop, this.pos(), target, this.mode !== "free")
   }
 
   lead(target: number) {
@@ -194,8 +201,8 @@ export class Engine {
     this.dropAt = this.now + plan.drop
     if (this.mode === "free") this.a.src.loop = false
     this.end(this.a, this.joinAt)
-    const from = barAt(this.track, this.track.build[0] + plan.skip)
-    this.b = this.voice(this.joinAt, from, this.span(this.track.drop))
+    const from = barAt(this.track, this.drop.build[0] + plan.skip)
+    this.b = this.voice(this.joinAt, from, this.span(this.drop.section))
     this.mode = "lead"
     clearTimeout(this.timer)
     // The screen calls `arrive` on the exact frame. This is for when it is off.
@@ -215,7 +222,7 @@ export class Engine {
   }
 
   private nextBar() {
-    return this.now + untilLine(this.pos() - this.track.firstBeat, barSec(this.track))
+    return this.now + untilBar(this.track, this.pos())
   }
 
   cancel() {
@@ -227,7 +234,7 @@ export class Engine {
     // The build-up has not started, so carry on from here as if nothing happened.
     const off = this.pos()
     const at = this.now + 0.02
-    const loop = this.span(this.track.rest)
+    const loop = this.span(this.drop.rest)
     const resting = off < loop[1]
     clearTimeout(this.timer)
     this.dropUnheard()
@@ -237,8 +244,34 @@ export class Engine {
     this.changed()
   }
 
+  /** Rests for the drop after this one. After the last, it starts again from the first. */
   startRest() {
-    if (this.mode === "drop") this.back()
+    if (this.mode !== "drop") return
+    // Before the drop changes, because the next bar line is counted in the one playing.
+    const at = this.nextBar()
+    this.chosen = (this.chosen + 1) % this.track.drops.length
+    this.rest(at, SHORT)
+  }
+
+  /** Aims for one of the track's drops, and rests in its rest loop. */
+  choose(drop: number) {
+    if (!(drop in this.track.drops) || this.mode === "lead" || this.mode === "drop") return
+    const [from, to] = this.drop.rest
+    this.chosen = drop
+    const same = this.drop.rest[0] === from && this.drop.rest[1] === to
+    if (this.mode === "paused" || (same && this.mode === "rest")) this.changed()
+    else this.back()
+  }
+
+  /** The drop meant by a place in the track: the one it rests for, or else the next to come. */
+  private meant(sec: number) {
+    const { drops } = this.track
+    const rests = (d: Drop) => sec >= this.span(d.rest)[0] && sec < this.span(d.rest)[1]
+    if (rests(this.drop)) return this.chosen
+    const resting = drops.findIndex(rests)
+    if (resting >= 0) return resting
+    const ahead = drops.findIndex((d) => this.span(d.section)[0] > sec)
+    return ahead >= 0 ? ahead : drops.length - 1
   }
 
   back() {
@@ -248,7 +281,8 @@ export class Engine {
   seek(sec: number) {
     if (this.mode !== "rest" && this.mode !== "free") return
     const at = this.now + 0.02
-    const loop = this.span(this.track.rest)
+    this.chosen = this.meant(sec)
+    const loop = this.span(this.drop.rest)
     const resting = sec >= loop[0] && sec < loop[1]
     this.end(this.a, at)
     this.a = this.voice(at, sec, resting ? loop : [0, this.track.duration])

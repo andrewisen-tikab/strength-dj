@@ -1,0 +1,66 @@
+{
+  "about": "Checked by both apps, so that a preview on the Mac matches the Player. Times are in seconds.",
+  "tracks": {
+    "steady": [{ "bar": 0, "at": 0, "bpm": 128 }],
+    "varied": [
+      { "bar": 0, "at": 0.5, "bpm": 120 },
+      { "bar": 16, "at": 32.5, "bpm": 96 },
+      { "bar": 32, "at": 72.5, "bpm": 160 }
+    ],
+    "cut short": [
+      { "bar": 0, "at": 0.5, "bpm": 120 },
+      { "bar": 16, "at": 31.9, "bpm": 96 }
+    ]
+  },
+  "bars": [
+    { "track": "steady", "bar": 8, "at": 15 },
+    { "track": "varied", "bar": 15, "at": 30.5 },
+    { "track": "varied", "bar": 16, "at": 32.5 },
+    { "track": "varied", "bar": 17, "at": 35 },
+    { "track": "varied", "bar": 32, "at": 72.5 },
+    { "track": "varied", "bar": 33, "at": 74 },
+    { "track": "cut short", "bar": 16, "at": 31.9 }
+  ],
+  "plans": [
+    {
+      "name": "leaves on the next phrase line",
+      "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 32.5, "longest": 30, "looping": true,
+      "join": 5, "drop": 20, "skip": 0
+    },
+    {
+      "name": "waits a phrase when on the line",
+      "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 30, "longest": 30, "looping": true,
+      "join": 7.5, "drop": 22.5, "skip": 0
+    },
+    {
+      "name": "keeps a build-up that just fits",
+      "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 36, "longest": 15, "looping": true,
+      "join": 1.5, "drop": 16.5, "skip": 0
+    },
+    {
+      "name": "enters a long build-up partway",
+      "track": "steady", "rest": [8, 24], "build": [40, 48], "position": 36, "longest": 10, "looping": true,
+      "join": 1.5, "drop": 9, "skip": 4
+    },
+    {
+      "name": "times the rest loop and the build-up at their own tempos",
+      "track": "varied", "rest": [0, 16], "build": [32, 40], "position": 5.5, "longest": 30, "looping": true,
+      "join": 3, "drop": 15, "skip": 0
+    },
+    {
+      "name": "starts the rest loop over at its own tempo",
+      "track": "varied", "rest": [0, 16], "build": [32, 40], "position": 32.4, "longest": 30, "looping": true,
+      "join": 8.1, "drop": 20.1, "skip": 0
+    },
+    {
+      "name": "plays on past the rest loop when not looping",
+      "track": "varied", "rest": [0, 16], "build": [32, 40], "position": 32.4, "longest": 30, "looping": false,
+      "join": 10.1, "drop": 22.1, "skip": 0
+    },
+    {
+      "name": "times a build-up that crosses a tempo change",
+      "track": "varied", "rest": [0, 16], "build": [28, 36], "position": 5.5, "longest": 30, "looping": true,
+      "join": 3, "drop": 19, "skip": 0
+    }
+  ]
+}

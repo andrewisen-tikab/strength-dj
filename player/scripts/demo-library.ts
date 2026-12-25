@@ -1,5 +1,5 @@
 // Writes public/library.json with ten invented tracks. Run it with: bun scripts/demo-library.ts
-import { phraseSec } from "../src/lead-in"
+import { BARS_PER_PHRASE, barSec } from "../src/lead-in"
 import { Library } from "../src/schema"
 import { measure, sketch } from "../src/sketch"
 
@@ -52,12 +52,21 @@ const tracks = rows.map(([title, artist, bpm, key, feel, ...marks], id) => {
     id,
     title,
     artist,
-    bpm,
-    firstBeat: 0,
-    duration: phrases * phraseSec({ bpm }),
-    rest: [rest * 4, rest * 4 + 16],
-    build: [build * 4, drop * 4],
-    drop: [drop * 4, drop * 4 + 16],
+    grid: [{ bar: 0, at: 0, bpm }],
+    duration: phrases * BARS_PER_PHRASE * barSec({ bpm }),
+    drops: [
+      {
+        rest: [rest * 4, rest * 4 + 16],
+        build: [build * 4, drop * 4],
+        section: [drop * 4, drop * 4 + 16],
+      },
+      {
+        // The quiet part between the drops, up to 16 bars of it.
+        rest: [Math.max(end, build2 - 4) * 4, build2 * 4],
+        build: [build2 * 4, drop2 * 4],
+        section: [drop2 * 4, drop2 * 4 + 16],
+      },
+    ],
     cover: `./covers/${id}.jpg`,
     thumb: `./covers/s/${id}.jpg`,
     color: color[id],
@@ -73,7 +82,7 @@ const tracks = rows.map(([title, artist, bpm, key, feel, ...marks], id) => {
   }
 })
 
-const library = Library.parse({ version: 1, tracks })
+const library = Library.parse({ version: 2, tracks })
 for (const t of library.tracks)
   if (t.audio.kind === "sketch") t.peaks = measure(sketch(t, t.audio), 900)
 await Bun.write("public/library.json", JSON.stringify(library))

@@ -19,7 +19,11 @@ _Avoid_: Song, audio file
 ### Preparing a track
 
 **Beatgrid**:
-The beats and bars of a **Track**, given by its tempo and the position of its first beat. It is detected as a suggestion that the user can adjust.
+The beats and bars of a **Track**, given by the position of its first beat, its tempo, and any **Tempo Changes**. It is detected as a suggestion that the user can adjust.
+
+**Tempo Change**:
+The start of a bar from which a **Track** runs at another tempo, as in a mash-up of songs. A **Track** can have any number of them.
+_Avoid_: Dynamic BPM, variable BPM
 
 **Phrase**:
 Four consecutive bars of a **Track**, the unit in which the **Lead-in** is assembled.
@@ -33,7 +37,7 @@ The original part of a **Track** that leads directly into its **Drop**.
 _Avoid_: Pre-drop
 
 **Drop**:
-The moment in a **Track** that is meant to coincide with the lift, where the **Drop Section** begins.
+A moment in a **Track** that is meant to coincide with the lift, where a **Drop Section** begins. A **Track** has one or more, each with its own **Build-up** and **Drop Section**, and a **Rest Loop** that it may share.
 
 **Drop Section**:
 The part of a **Track** that starts at the **Drop** and repeats until **Start Rest**.
@@ -42,7 +46,7 @@ _Avoid_: Chorus
 ### Training
 
 **Start Rest**:
-The user's signal that a lift is over, which returns the current **Track** to its **Rest Loop**.
+The user's signal that a lift is over, which returns the current **Track** to the **Rest Loop** of its next **Drop**. After the last **Drop**, the first is next.
 _Avoid_: Stop, pause
 
 **Start Set**:

@@ -39,7 +39,7 @@ import {
   Undo2,
   X,
 } from "./icons"
-import { barAt, barSec, beats } from "./lead-in"
+import { barAt, beats, lasts, tempoText } from "./lead-in"
 import { calm, reorder } from "./motion"
 import { allAudio, audioQuery } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, SortOrder, type Track } from "./schema"
@@ -62,6 +62,10 @@ const TABS = [
 ] as const
 type Tab = (typeof TABS)[number][0]
 
+/** The tempo at a track's first drop, which is the one to sort by if it varies. */
+const liftBpm = (t: Track) =>
+  (t.grid.findLast((tempo) => tempo.bar <= t.drops[0].section[0]) ?? t.grid[0]).bpm
+
 const Title = (p: { children: JSX.Element; side?: JSX.Element }) => (
   <div class="flex h-15 items-center justify-between px-4 pt-4">
     <h1 class="text-[26px] leading-8 font-extrabold tracking-[-0.02em]">{p.children}</h1>
@@ -75,6 +79,8 @@ export function Player(props: { tracks: Library["tracks"] }) {
   const client = useQueryClient()
   const [mode, setMode] = createSignal<Mode>("rest")
   const [track, setTrack] = createSignal<Track>(tracks[0])
+  /** Which of the track's drops the next set leads to, or the current one is on. */
+  const [chosen, setChosen] = createSignal(0)
   const [next, setNext] = createSignal<{ track: Track; audio?: AudioBuffer } | undefined>(undefined)
   const [open, setOpen] = createSignal(false)
   const [tab, setTab] = createSignal<Tab>("library")
@@ -100,16 +106,17 @@ export function Player(props: { tracks: Library["tracks"] }) {
   /** The time to the drop, rounded like the button says it. The countdown never opens on more. */
   let promised = Infinity
   let move: ((s: number) => void) | undefined
-  const loopSec = (p: readonly [number, number]) => (p[1] - p[0]) * barSec(engine.track)
   const engine = new Engine(tracks[0], () => {
     if (engine.mode === "lead") {
       setSpan([engine.dropFrom, engine.dropAt])
       setReturning(true)
       promised = Math.round(engine.dropAt - engine.now + engine.delay)
     }
-    if (engine.mode === "drop") setSpan([engine.dropAt, engine.dropAt + loopSec(engine.track.drop)])
+    if (engine.mode === "drop")
+      setSpan([engine.dropAt, engine.dropAt + lasts(engine.track, engine.drop.section)])
     setMode(engine.mode)
     setTrack(engine.track)
+    setChosen(engine.chosen)
     setPlaying(engine.mode !== "paused")
   })
   if (import.meta.env.DEV) Object.assign(window, { engine })
@@ -132,7 +139,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
       if (engine.mode === "lead" && now >= engine.dropAt) engine.arrive()
       const at = engine.pos(now),
         t = engine.track,
-        r = barAt(t, t.rest[0]),
+        { rest, section } = engine.drop,
         sounding = playing()
       move?.(at)
       setTime(clock(at))
@@ -140,13 +147,13 @@ export function Player(props: { tracks: Library["tracks"] }) {
         engine.mode === "lead"
           ? Math.max(0, now - engine.dropFrom) / (engine.dropAt - engine.dropFrom)
           : engine.mode === "drop"
-            ? (Math.max(0, now - engine.dropAt) / loopSec(t.drop)) % 1
+            ? (Math.max(0, now - engine.dropAt) / lasts(t, section)) % 1
             : 0
       const ring =
         engine.mode === "lead" || engine.mode === "drop"
           ? front
           : engine.mode === "rest"
-            ? (at - r) / loopSec(t.rest)
+            ? (at - barAt(t, rest[0])) / lasts(t, rest)
             : engine.mode === "free"
               ? at / t.duration
               : 0
@@ -277,7 +284,9 @@ export function Player(props: { tracks: Library["tracks"] }) {
     const o = order()
     return o === "added"
       ? tracks
-      : tracks.toSorted((a, b) => (o === "bpm" ? a.bpm - b.bpm : a[o].localeCompare(b[o])))
+      : tracks.toSorted((a, b) =>
+          o === "bpm" ? liftBpm(a) - liftBpm(b) : a[o].localeCompare(b[o]),
+        )
   })
   const found = createMemo(() => {
     const q = query().trim().toLowerCase()
@@ -375,7 +384,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
                         <>
                           {clock(t.duration)}
                           <span aria-hidden="true">·</span>
-                          {t.bpm} BPM
+                          {tempoText(t)}
                         </>
                       }
                     >
@@ -685,7 +694,11 @@ export function Player(props: { tracks: Library["tracks"] }) {
           <p class="mt-1 text-[15px]">
             <span class="label text-[#b8b8b8]">
               <Bars class="mr-2 inline size-4 align-[-2px]" />
-              {next() ? `Next: ${next()?.track.title}` : state()}
+              {next()
+                ? `Next: ${next()?.track.title}`
+                : live() && track().drops.length > 1
+                  ? `${state()}, drop ${chosen() + 1} of ${track().drops.length}`
+                  : state()}
             </span>
           </p>
         </div>
@@ -718,6 +731,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
           <Waveform
             engine={engine}
             track={track()}
+            chosen={chosen()}
             seekable={playing()}
             enter={returning()}
             ref={(f) => {
@@ -730,22 +744,45 @@ export function Player(props: { tracks: Library["tracks"] }) {
             <span class="text-[#a0a0a0]">{clock(track().duration)}</span>
           </span>
         </div>
-        <Show when={mode() === "free" && playing()}>
-          <Button
-            variant="onArt"
-            size="touch"
-            class={cn(
-              "absolute animate-appear",
-              short()
-                ? "bottom-[160px] left-4"
-                : "bottom-[180px] left-1/2 -translate-x-1/2 wide:left-6 wide:translate-x-0",
-            )}
-            onClick={() => engine.back()}
-          >
-            <Undo2 />
-            Back to rest loop
-          </Button>
-        </Show>
+        <div
+          class={cn(
+            "absolute flex flex-wrap gap-2",
+            short()
+              ? "bottom-[160px] left-4"
+              : "inset-x-4 bottom-[180px] justify-center wide:inset-x-6 wide:justify-start",
+          )}
+        >
+          <Show when={mode() === "free" && playing()}>
+            <Button
+              variant="onArt"
+              size="touch"
+              class="animate-appear"
+              onClick={() => engine.back()}
+            >
+              <Undo2 />
+              Back to rest loop
+            </Button>
+          </Show>
+          <Show when={playing() && track().drops.length > 1}>
+            <div role="group" aria-label="Drop for the next set" class="flex rounded-full bg-black">
+              <For each={track().drops}>
+                {(_, i) => (
+                  <button
+                    type="button"
+                    aria-pressed={i() === chosen() ? "true" : "false"}
+                    class={cn(
+                      "h-11 rounded-full px-4 text-[15px] font-bold outline-none focus-visible:outline-2 focus-visible:outline-white",
+                      i() === chosen() ? "bg-white text-black" : "text-sub hover:text-white",
+                    )}
+                    onClick={() => engine.choose(i())}
+                  >
+                    Drop {i() + 1}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
       </Show>
     </section>
   )

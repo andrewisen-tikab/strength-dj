@@ -1,9 +1,9 @@
 import { createEffect, createSignal, For, onSettled, Show, untrack } from "solid-js"
 
 import type { Engine } from "./engine"
-import { barAt, barSec, phraseSec } from "./lead-in"
+import { barAt, barOf, BARS_PER_PHRASE, lasts } from "./lead-in"
 import { calm } from "./motion"
-import type { Track } from "./schema"
+import type { Drop, Track } from "./schema"
 
 const STEP = 3,
   UP = 66,
@@ -20,8 +20,25 @@ const level = (t: Track, sec: number) => {
 const PARTS = [
   ["rest", "Rest loop"],
   ["build", "Build-up"],
-  ["drop", "Drop"],
+  ["section", "Drop"],
 ] as const
+type Mark = { name: string; bars: Drop["rest"]; drop: boolean; aimed: boolean }
+/** The parts of the drop being aimed for, and where the track's other drops are. */
+function marksFor({ drops }: Track, chosen: number): Mark[] {
+  const aim = drops[chosen] ?? drops[0]
+  const named = (i: number) => (drops.length > 1 ? `Drop ${i + 1}` : "Drop")
+  return [
+    ...drops.flatMap((d, i) =>
+      d === aim ? [] : [{ name: named(i), bars: d.section, drop: true, aimed: false }],
+    ),
+    ...PARTS.map(([k, name]) => ({
+      name: k === "section" ? named(drops.indexOf(aim)) : name,
+      bars: aim[k],
+      drop: k === "section",
+      aimed: true,
+    })),
+  ]
+}
 
 function paint(canvas: HTMLCanvasElement, t: Track, PX: number, upper: string, lower: string) {
   const dpr = Math.min(2, devicePixelRatio || 1),
@@ -55,6 +72,8 @@ const GLIDE = 350
 export function Waveform(props: {
   engine: Engine
   track: Track
+  /** Which of the track's drops the next set leads to. */
+  chosen: number
   seekable: boolean
   /** Whether the bars grow as they appear. */
   enter: boolean
@@ -114,7 +133,7 @@ export function Waveform(props: {
     const r = box.getBoundingClientRect(),
       px = moved ? -drag : e.clientX - r.left - r.width / 2
     const to = Math.min(
-      props.track.duration - phraseSec(props.track),
+      barAt(props.track, barOf(props.track, props.track.duration) - BARS_PER_PHRASE),
       Math.max(0, start + (px / PX()) * props.track.duration),
     )
     // Slide on from where the finger left it.
@@ -138,7 +157,8 @@ export function Waveform(props: {
         const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0
         if (d && props.seekable) {
           e.preventDefault()
-          props.engine.seek(Math.max(0, props.engine.pos() + d * phraseSec(props.track)))
+          const bar = barOf(props.track, props.engine.pos()) + d * BARS_PER_PHRASE
+          props.engine.seek(Math.max(0, barAt(props.track, bar)))
         }
       }}
       onPointerDown={(e) => {
@@ -184,24 +204,20 @@ export function Waveform(props: {
         class="absolute top-0 left-0 h-[22px] will-change-transform"
         style={{ width: `${PX()}px` }}
       >
-        <For each={PARTS}>
-          {([k, name]) => {
-            const at = () => (barAt(props.track, props.track[k][0]) / props.track.duration) * PX(),
-              wide = () =>
-                (((props.track[k][1] - props.track[k][0]) * barSec(props.track)) /
-                  props.track.duration) *
-                  PX() -
-                3
+        <For each={marksFor(props.track, props.chosen)}>
+          {(mark) => {
+            const px = (sec: number) => (sec / props.track.duration) * PX()
+            const wide = () => px(lasts(props.track, mark.bars)) - 3
             return (
               <span
-                class="absolute top-0 flex h-[22px] items-center"
-                style={{ left: `${at()}px`, width: `${wide()}px` }}
+                class={`absolute top-0 flex h-[22px] items-center ${mark.aimed ? "" : "opacity-60"}`}
+                style={{ left: `${px(barAt(props.track, mark.bars[0]))}px`, width: `${wide()}px` }}
               >
-                <Show when={wide() > (k === "drop" ? 42 : 64)}>
+                <Show when={wide() > (mark.drop ? 42 : 64)}>
                   <span
-                    class={`flex h-full shrink-0 items-center px-1.5 text-xs font-bold whitespace-nowrap ${k === "drop" ? "bg-white text-black" : "bg-black text-white"}`}
+                    class={`flex h-full shrink-0 items-center px-1.5 text-xs font-bold whitespace-nowrap ${mark.drop && mark.aimed ? "bg-white text-black" : "bg-black text-white"}`}
                   >
-                    {name}
+                    {mark.name}
                   </span>
                 </Show>
                 <span class="h-0.5 flex-1 bg-white" />

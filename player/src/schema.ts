@@ -1,7 +1,7 @@
 // Every shape that enters the app from outside. Types come from the schemas, never the other way round.
 import { z } from "zod"
 
-import { barAt, BARS_PER_PHRASE } from "./lead-in"
+import { barAt, BARS_PER_PHRASE, barSec } from "./lead-in"
 
 /** Where a part starts and ends, in bars from the first beat. */
 const Part = z
@@ -30,19 +30,50 @@ const SketchAudio = z.object({
 })
 export type SketchAudio = z.infer<typeof SketchAudio>
 
+/** From this bar on, which starts `at` seconds into the audio, the track runs at `bpm`. */
+const Tempo = z.object({
+  bar: z.int().nonnegative(),
+  at: z.number().nonnegative(),
+  bpm: z.number().min(40).max(250),
+})
+export const Grid = z
+  .tuple([Tempo], Tempo)
+  .refine(([first]) => first.bar === 0, "The beatgrid must start at bar 0")
+  .refine(
+    (all) =>
+      all.every((t, i) => {
+        const last = all[i - 1]
+        if (!last) return true
+        const bars = t.bar - last.bar
+        // Where one song is cut into another, the last bar can come out a little short or long.
+        return bars > 0 && Math.abs(t.at - last.at - bars * barSec(last)) < barSec(last)
+      }),
+    "Each tempo must start where the bars before it end",
+  )
+
+/** A drop, with the music that leads to it. Drops may share a rest loop. */
+const Drop = z
+  .object({ rest: Loop, build: Part, section: Loop })
+  .refine((d) => d.build[1] === d.section[0], {
+    path: ["build"],
+    message: "The build-up must lead straight into the drop",
+  })
+export type Drop = z.infer<typeof Drop>
+
 export const Track = z
   .object({
     id: z.int().nonnegative(),
     title: z.string().trim().min(1),
     artist: z.string().trim().min(1),
-    bpm: z.number().min(40).max(250),
-    /** Seconds from the start of the audio to the first beat of bar 0. */
-    firstBeat: z.number().nonnegative(),
+    grid: Grid,
     /** Seconds. */
     duration: z.number().positive(),
-    rest: Loop,
-    build: Part,
-    drop: Loop,
+    drops: z
+      .tuple([Drop], Drop)
+      .refine(
+        (all) => all.every((d, i) => i === 0 || d.section[0] > (all[i - 1]?.section[0] ?? 0)),
+        "Drops must be in the order they come",
+      ),
     cover: z.string().min(1),
     thumb: z.string().min(1),
     /** The cover's ground colour. */
@@ -51,18 +82,14 @@ export const Track = z
     peaks: z.array(z.int().min(0).max(100)).min(1),
     audio: z.discriminatedUnion("kind", [FileAudio, SketchAudio]),
   })
-  .refine((t) => t.build[1] === t.drop[0], {
-    path: ["build"],
-    message: "The build-up must lead straight into the drop",
-  })
-  .refine((t) => barAt(t, Math.max(t.rest[1], t.drop[1])) <= t.duration + 0.01, {
-    path: ["duration"],
-    message: "Every part must fit inside the track",
-  })
+  .refine(
+    (t) => t.drops.every((d) => barAt(t, Math.max(d.rest[1], d.section[1])) <= t.duration + 0.01),
+    { path: ["duration"], message: "Every part must fit inside the track" },
+  )
 export type Track = z.infer<typeof Track>
 
 export const Library = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
   // At least one track.
   tracks: z
     .tuple([Track], Track)
