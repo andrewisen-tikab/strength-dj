@@ -74,6 +74,65 @@ const Title = (p: { children: JSX.Element; side?: JSX.Element }) => (
   </div>
 )
 
+/** Whether every word is in the title or artist, in any order. */
+const matches = (t: Track, query: string) => {
+  const text = `${t.title} ${t.artist}`.toLowerCase()
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => text.includes(word))
+}
+
+/** As 38:05, or 2:16:20 from an hour up. */
+const total = (list: Track[]) => {
+  const s = list.reduce((sum, t) => sum + t.duration, 0),
+    h = Math.floor(s / 3600)
+  return h ? `${h}:${clock(s % 3600).padStart(5, "0")}` : clock(s)
+}
+
+const Field = (p: {
+  label: string
+  placeholder: string
+  value: string
+  set: (v: string) => void
+  class?: string
+}) => (
+  <InputGroup
+    class={cn("mx-4 h-11 w-auto rounded-md border-0 bg-secondary dark:bg-secondary", p.class)}
+  >
+    <InputGroupAddon>
+      <SearchIcon class="size-5" />
+    </InputGroupAddon>
+    <InputGroupInput
+      type="search"
+      aria-label={p.label}
+      placeholder={p.placeholder}
+      class="text-base md:text-base"
+      value={p.value}
+      onValueChange={(v: string) => p.set(v)}
+    />
+    <Show when={p.value}>
+      <InputGroupAddon align="inline-end">
+        <button
+          type="button"
+          aria-label="Clear search"
+          class="-mr-2 grid size-11 place-items-center rounded-full text-sub outline-none hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white"
+          onClick={() => p.set("")}
+        >
+          <X class="size-5" />
+        </button>
+      </InputGroupAddon>
+    </Show>
+  </InputGroup>
+)
+
+const Nothing = (p: { query: string; children: JSX.Element }) => (
+  <div class="px-4 pt-6">
+    <p class="text-[17px] font-bold">Nothing matches “{p.query.trim()}”</p>
+    <p class="mt-1 text-[15px] text-sub">{p.children}</p>
+  </div>
+)
+
 const amount = (n: number) => `${n} ${n === 1 ? "track" : "tracks"}`
 
 /** The covers of the first four tracks, or of one if there are fewer. */
@@ -112,6 +171,8 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const [order, setOrder] = createSignal<SortOrder>("added")
   /** The playlist that is open in the library. */
   const [playlist, setPlaylist] = createSignal<Playlist | undefined>(undefined)
+  /** What is searched for in the open playlist. */
+  const [within, setWithin] = createSignal("")
   const [loading, setLoading] = createSignal<Track | undefined>(undefined)
   const [failed, setFailed] = createSignal<Track | undefined>(undefined)
   const [count, setCount] = createSignal(0)
@@ -318,16 +379,21 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       ? list
       : list.toSorted((a, b) => (o === "bpm" ? liftBpm(a) - liftBpm(b) : a[o].localeCompare(b[o])))
   })
+  const listed = createMemo(() => {
+    const q = within().trim()
+    return q ? sorted().filter((t) => matches(t, q)) : sorted()
+  })
   const orderName = (o: SortOrder) => (o === "added" && playlist() ? "Playlist order" : ORDER[o])
   const openPlaylist = (p: Playlist | undefined) => {
     if (p) left = scroller.scrollTop
+    setWithin("")
     setPlaylist(p)
     flush()
     scroller.scrollTop = p ? 0 : left
   }
   const found = createMemo(() => {
-    const q = query().trim().toLowerCase()
-    return tracks.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(q))
+    const q = query().trim()
+    return tracks.filter((t) => matches(t, q))
   })
   const artists = [...Map.groupBy(tracks, (t) => t.artist)].toSorted(([a], [b]) =>
     a.localeCompare(b),
@@ -575,25 +641,41 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           >
             {(p) => (
               <div class="animate-appear">
-                <div class="px-2 pt-3">
+                <div class="px-4 pt-3">
                   <button
                     type="button"
-                    class="flex h-11 items-center gap-1 rounded-full pr-3 pl-1 text-[15px] text-sub outline-none hover:text-white focus-visible:outline-2 focus-visible:outline-white"
+                    aria-label="Back to library"
+                    class="grid size-11 place-items-center rounded-full bg-secondary pr-0.5 outline-none hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-white"
                     onClick={() => openPlaylist(undefined)}
                   >
                     <ChevronLeft class="size-6" />
-                    Library
                   </button>
                 </div>
-                <div class="flex items-center gap-4 px-4 pt-1">
-                  <Cover list={tracksOf(p())} class="size-28" />
-                  <div class="min-w-0">
-                    <h1 class="line-clamp-2 text-[26px] leading-8 font-extrabold tracking-[-0.02em]">
+                <Field
+                  label={`Search in ${p().name}`}
+                  placeholder="Search"
+                  value={within()}
+                  set={setWithin}
+                  class="mt-3 rounded-full"
+                />
+                {/* While searching, the matches move up to where the keyboard leaves room. */}
+                <Show when={!within().trim()}>
+                  <div class="flex flex-col items-center bg-linear-to-b from-transparent via-white/20 to-transparent px-4 pt-8 pb-6 text-center">
+                    <div class="relative -translate-x-6">
+                      <span
+                        class="absolute inset-y-1 left-[45%] aspect-square rounded-full bg-[radial-gradient(circle,white_0_16%,#1b1b1b_16.5%_24%,#2a2a2a_24.5%,#161616_36%,#2a2a2a_36.5%,#161616_50%,#2a2a2a_50.5%,#161616_62%,#222_62.5%)]"
+                        aria-hidden="true"
+                      />
+                      <Cover list={tracksOf(p())} class="relative size-44 rounded-none" />
+                    </div>
+                    <h1 class="mt-6 line-clamp-2 text-[26px] leading-8 font-extrabold tracking-[-0.02em]">
                       {p().name}
                     </h1>
-                    <p class="mt-1 text-[15px] text-sub">{amount(p().tracks.length)}</p>
+                    <p class="mt-1 text-[15px] text-white/80 tabular-nums">
+                      {amount(p().tracks.length)} · {total(tracksOf(p()))}
+                    </p>
                   </div>
-                </div>
+                </Show>
                 <div class="flex justify-end px-4 pt-2">
                   <SortMenu />
                 </div>
@@ -601,36 +683,25 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
             )}
           </Show>
           <div ref={rows} class="pt-2">
-            <Tracks list={sorted()} none={null} />
+            <Tracks
+              list={listed()}
+              none={
+                <Nothing query={within()}>
+                  Only this playlist is searched. The Search tab has every track.
+                </Nothing>
+              }
+            />
           </div>
         </Show>
         <Show when={tab() === "search"}>
           <Title>Search</Title>
-          <InputGroup class="mx-4 mt-3 mb-3 h-11 w-auto rounded-md border-0 bg-secondary dark:bg-secondary">
-            <InputGroupAddon>
-              <SearchIcon class="size-5" />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              aria-label="Search tracks"
-              placeholder="Title or artist"
-              class="text-base md:text-base"
-              value={query()}
-              onValueChange={(v: string) => setQuery(v)}
-            />
-            <Show when={query()}>
-              <InputGroupAddon align="inline-end">
-                <button
-                  type="button"
-                  aria-label="Clear search"
-                  class="-mr-2 grid size-11 place-items-center rounded-full text-sub outline-none hover:text-white focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white"
-                  onClick={() => setQuery("")}
-                >
-                  <X class="size-5" />
-                </button>
-              </InputGroupAddon>
-            </Show>
-          </InputGroup>
+          <Field
+            label="Search tracks"
+            placeholder="Title or artist"
+            value={query()}
+            set={setQuery}
+            class="my-3"
+          />
           <Show
             when={query().trim()}
             fallback={
@@ -663,12 +734,9 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
             <Tracks
               list={found()}
               none={
-                <div class="px-4 pt-6">
-                  <p class="text-[17px] font-bold">Nothing matches “{query().trim()}”</p>
-                  <p class="mt-1 text-[15px] text-sub">
-                    Check the spelling, or search for part of the title.
-                  </p>
-                </div>
+                <Nothing query={query()}>
+                  Check the spelling, or search for part of the title.
+                </Nothing>
               }
             />
           </Show>
