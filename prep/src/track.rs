@@ -4,7 +4,7 @@ use crate::{
     parts::Found,
 };
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -41,6 +41,48 @@ impl Part {
             Self::Rest => "Rest loop",
             Self::Build => "Build-up",
             Self::Section => "Drop section",
+        }
+    }
+}
+
+/// The kind of music, which decides how a track's parts are found. See `parts::suggest`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Genre {
+    #[default]
+    Edm,
+    Pop,
+    Rock,
+    HipHop,
+}
+
+impl Genre {
+    pub const ALL: [Self; 4] = [Self::Edm, Self::Pop, Self::Rock, Self::HipHop];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Edm => "EDM",
+            Self::Pop => "Pop",
+            Self::Rock => "Rock",
+            Self::HipHop => "HipHop",
+        }
+    }
+
+    /// The genre a file is sorted under or else tagged with. The rest is EDM.
+    pub fn of(path: &Path, tag: Option<&str>) -> Self {
+        let folders = path.ancestors().skip(1).filter_map(|p| p.file_name()?.to_str());
+        folders.chain(tag).find_map(Self::from_name).unwrap_or_default()
+    }
+
+    fn from_name(tag: &str) -> Option<Self> {
+        let plain: String =
+            tag.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        match plain.as_str() {
+            "edm" => Some(Self::Edm),
+            "pop" => Some(Self::Pop),
+            "rock" => Some(Self::Rock),
+            "hiphop" | "rap" | "hiphoprap" | "raphiphop" => Some(Self::HipHop),
+            _ => None,
         }
     }
 }
@@ -108,6 +150,9 @@ pub struct Track {
     /// Nothing until they have been looked for.
     #[serde(default)]
     pub ends: Option<Ends>,
+    /// Tracks from before there were genres are all EDM.
+    #[serde(default)]
+    pub genre: Genre,
 }
 
 /// Where a track's parts come from.
@@ -210,6 +255,20 @@ impl Track {
         self.ends = Some(ends);
         self.parts = if drops.is_empty() { Parts::Checked } else { Parts::Suggested };
         self.drops = drops;
+    }
+
+    /// Parts suggested for the old genre mean nothing in the new one, so they go, and can be looked
+    /// for again. What the user has checked or placed stays.
+    pub fn set_genre(&mut self, genre: Genre) {
+        if genre == self.genre {
+            return;
+        }
+        self.genre = genre;
+        if self.parts != Parts::Checked || self.drops.is_empty() {
+            self.drops.clear();
+            self.ends = None;
+            self.parts = Parts::New;
+        }
     }
 
     /// Puts a part of a drop somewhere, kept inside the track. Loops are whole phrases.
@@ -345,6 +404,7 @@ pub mod tests {
             grid_checked: false,
             parts: Parts::Checked,
             ends: Some(Ends { intro: Some(8), outro: Some(80) }),
+            genre: Genre::Edm,
         }
     }
 
@@ -378,6 +438,30 @@ pub mod tests {
         old.as_object_mut().unwrap().remove("parts");
         let old: Track = serde_json::from_value(old).unwrap();
         assert_eq!((old.parts, old.status()), (Parts::New, Status::Ready));
+    }
+
+    #[test]
+    fn a_new_genre_only_clears_suggestions() {
+        let mut t = track();
+        t.set_genre(Genre::Rock);
+        assert_eq!((t.drops.len(), t.status()), (1, Status::Ready));
+        t.parts = Parts::Suggested;
+        t.set_genre(Genre::Pop);
+        assert_eq!((t.drops.len(), t.parts, t.ends), (0, Parts::New, None));
+    }
+
+    #[test]
+    fn reads_genres() {
+        let of = |path: &str, tag| Genre::of(Path::new(path), tag);
+        assert_eq!(of("/music/a.mp3", Some("Hip-Hop/Rap")), Genre::HipHop);
+        assert_eq!(of("/music/a.mp3", Some("Big Room")), Genre::Edm);
+        // The user's own folders say more than a tag, and the closest one the most.
+        assert_eq!(of("/music/Pop/Rock/Live/a.mp3", Some("EDM")), Genre::Rock);
+        assert_eq!(of("/music/pop.mp3", None), Genre::Edm);
+        assert_eq!(serde_json::to_string(&Genre::HipHop).unwrap(), "\"hiphop\"");
+        let mut old = serde_json::to_value(track()).unwrap();
+        old.as_object_mut().unwrap().remove("genre");
+        assert_eq!(serde_json::from_value::<Track>(old).unwrap().genre, Genre::Edm);
     }
 
     #[test]

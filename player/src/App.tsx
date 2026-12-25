@@ -22,7 +22,8 @@ const client = new QueryClient({
 function Library() {
   const library = useQuery(libraryQuery)
   // Query data is a deep reactive proxy. The frame loop and waveforms need the plain values.
-  return <Player tracks={snapshot(library.data).tracks} />
+  const all = () => snapshot(library.data)
+  return <Player tracks={all().tracks} playlists={all().playlists} />
 }
 
 function LibraryError(props: { error: unknown; retry: () => void }) {

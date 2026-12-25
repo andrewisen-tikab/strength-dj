@@ -10,7 +10,7 @@ import { parseBuffer, selectCover } from "music-metadata"
 import { z } from "zod"
 
 import { barAt, barOf, tempoText } from "../src/lead-in"
-import { Library, Track } from "../src/schema"
+import { Genre, Library, Track } from "../src/schema"
 import { measure } from "../src/sketch"
 import { nearestHit, readWav } from "./audio"
 import { gridFrom } from "./grid"
@@ -27,6 +27,7 @@ For more drops, repeat --build and --drop in order. Repeat --rest too, or they s
   --rest-bars 16    Length of the rest loop, in whole phrases of 4 bars. Repeat it for each drop
   --drop-bars 16    Length of the drop section, in the same way
   --title, --artist Replace what the file is tagged with
+  --genre rock      edm, pop, rock or hiphop. Without it, edm
   --cover art.jpg   Picture to use instead of the artwork in the file
   --exact           Use the drop and tempo times as given, without moving them onto the nearest hit`
 
@@ -56,6 +57,7 @@ const Options = z.object({
   "drop-bars": Lengths,
   title: z.string().optional(),
   artist: z.string().optional(),
+  genre: Genre.optional(),
   cover: z.string().optional(),
   exact: z.boolean().default(false),
 })
@@ -87,6 +89,7 @@ function readOptions() {
         "drop-bars": several,
         title: text,
         artist: text,
+        genre: text,
         cover: text,
         exact: { type: "boolean" },
       },
@@ -148,7 +151,9 @@ try {
 
   const libraryFile = Bun.file(join(music, "library.json"))
   const saved: unknown = (await libraryFile.exists()) ? await libraryFile.json() : undefined
-  const tracks = saved === undefined ? [] : Library.parse(saved).tracks
+  const library = saved === undefined ? undefined : Library.parse(saved)
+  const tracks = library?.tracks ?? []
+  const playlists = library?.playlists ?? []
   const src = `./audio/${slug}.mp3`
   const old = tracks.find((t) => t.audio.kind === "file" && t.audio.src === src)
 
@@ -176,6 +181,7 @@ try {
     id: old?.id ?? Math.max(-1, ...tracks.map((t) => t.id)) + 1,
     title,
     artist,
+    genre: options.genre ?? old?.genre,
     grid,
     duration: samples.length / rate,
     drops,
@@ -192,7 +198,10 @@ try {
 
   const all = old ? tracks.map((t) => (t === old ? track.data : t)) : [...tracks, track.data]
   await Bun.write(join(music, src), bytes)
-  await Bun.write(libraryFile, JSON.stringify(Library.parse({ version: 2, tracks: all })))
+  await Bun.write(
+    libraryFile,
+    JSON.stringify(Library.parse({ version: 2, tracks: all, playlists })),
+  )
 
   const time = (n: number) => {
     const sec = barAt({ grid }, n)

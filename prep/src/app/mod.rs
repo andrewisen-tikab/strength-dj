@@ -3,6 +3,7 @@ mod collection;
 mod decks;
 mod dialogs;
 mod panel;
+mod playlists;
 
 use crate::{
     audio::{Engine, View},
@@ -10,7 +11,7 @@ use crate::{
     grid::{BARS_PER_PHRASE, Bars, CROSSFADE, Grid, Plan, bpm_text, plan_lead_in},
     parts::{self, Found},
     store::{Collection, Store, read_player_library},
-    track::{Drop, Ends, Part, Parts, Track},
+    track::{Drop, Ends, Genre, Part, Parts, Track},
     wave::{Levels, picture},
 };
 use collection::{Carried, Filter, Row, Rows};
@@ -47,6 +48,7 @@ actions!(
         Mark3,
         Mark4,
         Mark5,
+        NewPlaylist,
         NextDrop,
         NextDropB,
         NudgeLater,
@@ -127,6 +129,7 @@ struct Before {
     checked: bool,
     parts: Parts,
     ends: Option<Ends>,
+    genre: Genre,
 }
 
 impl Before {
@@ -138,6 +141,7 @@ impl Before {
             checked: t.grid_checked,
             parts: t.parts,
             ends: t.ends,
+            genre: t.genre,
         }
     }
 }
@@ -181,6 +185,8 @@ struct Importing {
     added: Vec<u32>,
     /// The player that the files were dropped on.
     load_to: Option<usize>,
+    /// The playlist that was open when they were chosen.
+    list: Option<u32>,
 }
 
 pub struct Prep {
@@ -216,6 +222,9 @@ pub struct Prep {
     table: Entity<TableState<Rows>>,
     search: Entity<InputState>,
     bpm: Entity<InputState>,
+    /// The playlist being named, and the box for it.
+    naming: Option<u32>,
+    name: Entity<InputState>,
     press: Entity<SliderState>,
     cross: Entity<SliderState>,
     focus: FocusHandle,
@@ -232,7 +241,7 @@ fn plural(n: usize, what: &str) -> String {
 impl Prep {
     pub fn new(
         store: Store,
-        saved: Collection,
+        mut saved: Collection,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -242,6 +251,7 @@ impl Prep {
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search title or artist"));
         let bpm = cx.new(|cx| InputState::new(window, cx).min(40.).max(250.).step(0.1));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Untitled playlist"));
         let press = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(0.4));
         let cross = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.01).default_value(0.5));
         let subs = vec![
@@ -268,6 +278,14 @@ impl Prep {
                     _ => {}
                 },
             ),
+            cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => {
+                    this.named(cx);
+                    window.focus(&this.focus, cx);
+                }
+                InputEvent::Blur => this.named(cx),
+                _ => {}
+            }),
             cx.subscribe(&press, |_, _, _: &SliderEvent, cx| cx.notify()),
             cx.subscribe_in(&cross, window, |this, _, event: &SliderEvent, window, cx| {
                 match event {
@@ -292,6 +310,7 @@ impl Prep {
         ];
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        let moved = saved.find_moved();
         let next_id = saved.tracks.iter().map(|t| t.id + 1).max().unwrap_or(0);
         let mut this = Self {
             store,
@@ -321,6 +340,8 @@ impl Prep {
             table,
             search,
             bpm,
+            naming: None,
+            name,
             press,
             cross,
             focus,
@@ -334,6 +355,11 @@ impl Prep {
         this.sync_rows(cx);
         if let Some(id) = this.saved.tracks.first().map(|t| t.id) {
             this.load(0, id, window, cx);
+        }
+        if moved > 0 {
+            this.save_soon(cx);
+            let text = format!("Found {} in another folder", plural(moved, "moved track"));
+            this.tell(Notification::info(text), cx);
         }
         this.suggest_missing(window, cx);
         this
@@ -402,11 +428,17 @@ impl Prep {
             .collect();
         let decks = if self.two { 2 } else { 1 };
         let loaded: Vec<Option<u32>> = self.decks.iter().take(decks).map(|d| d.track).collect();
-        let rows = self
-            .saved
-            .tracks
-            .iter()
-            .filter(|t| self.filter.takes(t))
+        let playlist = match self.filter {
+            Filter::Playlist(id) => self.saved.playlist(id),
+            _ => None,
+        };
+        let shown: Vec<&Track> = match playlist {
+            Some(list) => list.tracks.iter().filter_map(|id| self.track(*id)).collect(),
+            None => self.saved.tracks.iter().filter(|t| self.filter.takes(t)).collect(),
+        };
+        let empty = playlist.is_some() && shown.is_empty();
+        let rows = shown
+            .into_iter()
             .filter(|t| {
                 let text = format!("{} {}", t.title, t.artist).to_lowercase();
                 words.iter().all(|w| text.contains(w))
@@ -415,11 +447,12 @@ impl Prep {
                 Row::new(t, self.previews.get(&t.id).cloned(), self.store.thumb(t.id), &loaded)
             })
             .collect();
+        let listed = playlist.is_some();
         let two = self.two;
         self.table.update(cx, |table, cx| {
             let selected =
                 table.selected_row().and_then(|r| table.delegate().rows.get(r)).map(|r| r.id);
-            table.delegate_mut().set(rows, two);
+            table.delegate_mut().set(rows, two, listed, empty);
             let row = table.delegate().rows.iter().position(|r| Some(r.id) == selected);
             match row {
                 Some(row) if table.selected_row() != Some(row) => table.set_selected_row(row, cx),
@@ -827,7 +860,7 @@ impl Prep {
         let Some(track) = self.track_mut(to.id) else { return };
         let now = Before::of(track);
         (track.grid, track.drops, track.grid_checked) = (to.grid, to.drops, to.checked);
-        (track.parts, track.ends) = (to.parts, to.ends);
+        (track.parts, track.ends, track.genre) = (to.parts, to.ends, to.genre);
         if back { &mut self.redo } else { &mut self.undo }.push(now);
         self.last_edit = None;
         self.changed(to.id, cx);
@@ -1023,7 +1056,26 @@ impl Prep {
             files.extract_if(.., |f| f.extension().is_some_and(|e| e == "json")).collect();
         let known: HashSet<&Path> = self.saved.tracks.iter().map(|t| t.path.as_path()).collect();
         let found = files.len();
+        let list = match self.filter {
+            Filter::Playlist(id) => Some(id),
+            _ => None,
+        };
+        let here = self.saved.tracks.iter().filter(|t| files.contains(&t.path)).map(|t| t.id);
+        let here: Vec<u32> = here.collect();
         files.retain(|f| !known.contains(f.as_path()));
+        if let Some(list) = list.and_then(|id| self.saved.playlist_mut(id)) {
+            // Songs from the collection only have to join the playlist.
+            let added = here.into_iter().filter(|id| list.add(*id)).count();
+            if added > 0 {
+                let text = format!("Added {} to {}", plural(added, "track"), list.name);
+                window.push_notification(Notification::success(text), cx);
+                self.save_soon(cx);
+                self.sync_rows(cx);
+                if files.is_empty() && libraries.is_empty() {
+                    return;
+                }
+            }
+        }
         if found > 0 && files.is_empty() && libraries.is_empty() {
             let text = if found == 1 {
                 "That track is already here"
@@ -1051,6 +1103,7 @@ impl Prep {
             failed: Vec::new(),
             added: Vec::new(),
             load_to: None,
+            list,
         });
         state.total += files.len();
         state.waiting.extend(files);
@@ -1111,6 +1164,10 @@ impl Prep {
                     Ok(track) => {
                         state.added.push(id);
                         this.saved.tracks.push(track);
+                        let list = state.list;
+                        if let Some(list) = list.and_then(|id| this.saved.playlist_mut(id)) {
+                            list.add(id);
+                        }
                         this.make_preview(id);
                         this.save_soon(cx);
                     }
@@ -1165,11 +1222,15 @@ impl Prep {
                 let from = from?;
                 let tracks =
                     from.tracks.iter().zip(first..).map(|(t, id)| store.adopt(id, &library, t));
-                anyhow::Ok((tracks.filter_map(Result::ok).collect::<Vec<_>>(), count))
+                let tracks: Vec<_> = tracks.filter_map(Result::ok).collect();
+                let ids = from.tracks.iter().zip(first..).map(|(t, id)| (t.id, id));
+                let ids: HashMap<u32, u32> =
+                    ids.filter(|(_, id)| tracks.iter().any(|t| t.id == *id)).collect();
+                anyhow::Ok((tracks, count, from.playlists, ids))
             });
             let tracks = work.await;
             let _ = this.update_in(cx, |this, window, cx| match tracks {
-                Ok((tracks, count)) => {
+                Ok((tracks, count, playlists, ids)) => {
                     let text = format!("Added {} from the Player", plural(tracks.len(), "track"));
                     let lost = count - tracks.len();
                     let note = if lost == 0 {
@@ -1184,6 +1245,7 @@ impl Prep {
                         this.saved.tracks.push(track);
                         this.make_preview(id);
                     }
+                    this.saved.adopt_playlists(&playlists, &ids);
                     this.save_soon(cx);
                     this.sync_rows(cx);
                 }
@@ -1197,12 +1259,14 @@ impl Prep {
 
     /// Suggests a new beatgrid from the audio.
     fn detect_again(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.track(id).map(|t| t.path.clone()) else { return };
+        let Some((path, genre)) = self.track(id).map(|t| (t.path.clone(), t.genre)) else {
+            return;
+        };
         cx.spawn_in(window, async move |this, cx| {
             let work = cx.background_spawn(async move {
                 let audio = decode(&path)?;
-                let grid = crate::analyse::analyse(&audio).grid;
-                anyhow::Ok(grid.map(|grid| (parts::suggest(&audio, &grid), grid)))
+                let grid = crate::analyse::detect(&crate::analyse::mono(&audio), genre);
+                anyhow::Ok(grid.map(|grid| (parts::suggest(genre, &audio, &grid), grid)))
             });
             let grid = work.await;
             let _ = this.update_in(cx, |this, window, cx| match grid {
@@ -1212,9 +1276,9 @@ impl Prep {
                         t.set_grid(grid);
                         t.grid_checked = false;
                         // Suggested parts follow the new beatgrid. The user's own are kept.
-                        if t.parts != Parts::Checked
-                            && (t.drops.is_empty() || t.parts == Parts::Suggested)
-                        {
+                        let own = t.parts == Parts::Checked
+                            || (!t.drops.is_empty() && t.parts != Parts::Suggested);
+                        if !own && t.genre == genre {
                             t.suggest(found);
                         }
                     });
@@ -1234,12 +1298,12 @@ impl Prep {
 
     /// Replaces a track's parts with suggested ones. Can be undone.
     fn suggest_again(&mut self, id: u32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((path, grid)) = self.track(id).map(|t| (t.path.clone(), t.grid.clone())) else {
-            return;
-        };
+        let track = self.track(id).map(|t| (t.path.clone(), t.grid.clone(), t.genre));
+        let Some((path, grid, genre)) = track else { return };
         cx.spawn_in(window, async move |this, cx| {
-            let work = cx
-                .background_spawn(async move { decode(&path).map(|a| parts::suggest(&a, &grid)) });
+            let work = cx.background_spawn(async move {
+                decode(&path).map(|a| parts::suggest(genre, &a, &grid))
+            });
             let found = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let note = match found {
@@ -1264,38 +1328,47 @@ impl Prep {
     fn suggest_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let new = |t: &Track| t.drops.is_empty() && t.parts == Parts::New;
         let missing = move |t: &Track| new(t) || t.ends.is_none();
-        let waiting: Vec<_> = self
-            .saved
-            .tracks
-            .iter()
-            .filter(|t| missing(t))
-            .map(|t| (t.id, t.path.clone(), t.grid.clone(), t.drops.clone(), new(t)))
-            .collect();
+        let waiting: Vec<_> =
+            self.saved.tracks.iter().filter(|t| missing(t)).map(|t| (t.clone(), new(t))).collect();
         if waiting.is_empty() {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
             let mut count = 0;
-            for (id, path, grid, drops, new) in waiting {
-                let (from, placed) = (grid.clone(), drops.clone());
+            for (old, new) in waiting {
+                let (id, genre, path) = (old.id, old.genre, old.path.clone());
+                let (from, placed) = (old.grid.clone(), old.drops.clone());
+                // Nothing depends on this beatgrid yet, and the genre may be new.
+                let regrid = new && !old.grid_checked;
                 let work = cx.background_spawn(async move {
                     decode(&path).map(|audio| {
-                        if new {
-                            parts::suggest(&audio, &from)
+                        let mono = regrid.then(|| crate::analyse::mono(&audio));
+                        let grid = mono.and_then(|m| crate::analyse::detect(&m, genre));
+                        let grid = grid.unwrap_or(from);
+                        let found = if new {
+                            parts::suggest(genre, &audio, &grid)
                         } else {
-                            let ends = parts::ends(&audio, &from, &placed);
+                            let ends = parts::ends(&audio, &grid, &placed);
                             Found { drops: placed, ends }
-                        }
+                        };
+                        (grid, found)
                     })
                 });
                 // A missing file is tried again the next time the app starts.
-                let Ok(found) = work.await else { continue };
+                let Ok((grid, found)) = work.await else { continue };
                 let done = this.update(cx, |this, cx| {
                     // The user may have marked it or changed the beatgrid in the meantime.
-                    let same = |t: &&mut Track| missing(t) && t.grid == grid && t.drops == drops;
+                    let same = |t: &&mut Track| {
+                        missing(t)
+                            && t.genre == genre
+                            && t.grid == old.grid
+                            && t.grid_checked == old.grid_checked
+                            && t.drops == old.drops
+                    };
                     let Some(track) = this.track_mut(id).filter(same) else { return };
                     if new {
                         count += usize::from(!found.drops.is_empty());
+                        track.grid = grid;
                         track.suggest(found);
                     } else {
                         track.ends = Some(found.ends);
@@ -1326,7 +1399,7 @@ impl Prep {
                 self.decks[deck] = Deck::default();
             }
         }
-        self.saved.tracks.retain(|t| t.id != id);
+        self.saved.remove(id);
         self.undo.retain(|b| b.id != id);
         self.redo.retain(|b| b.id != id);
         self.previews.remove(&id);
@@ -1499,7 +1572,9 @@ pub fn find_audio(path: &Path, found: &mut Vec<PathBuf>) {
 impl Prep {
     /// Letters typed into a text box are not shortcuts.
     fn typing(&self, window: &Window, cx: &App) -> bool {
-        [&self.search, &self.bpm].iter().any(|i| i.read(cx).focus_handle(cx).is_focused(window))
+        [&self.search, &self.bpm, &self.name]
+            .iter()
+            .any(|i| i.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// The player that a key without Shift works on. With two players, that is always the first.
@@ -1555,12 +1630,15 @@ impl Prep {
             ToggleMetronome => |s, _w, cx| s.toggle_metronome(cx),
             StartSet => |s, w, cx| if s.two { s.start_set(0, None, w, cx) } else { s.set_mode(Mode::LeadIn, cx); s.preview_set(w, cx) },
             LoadSelected => |s, w, cx| if let Some(id) = s.selected(cx) { s.load(s.key_deck(), id, w, cx) },
-            RemoveSelected => |s, w, cx| if let Some(id) = s.selected(cx) { s.ask_remove(id, w, cx) },
+            RemoveSelected => |s, w, cx| if let Some(id) = s.selected(cx) {
+                if matches!(s.filter, Filter::Playlist(_)) { s.take_out(id, cx) } else { s.ask_remove(id, w, cx) }
+            },
         );
         root.on_action(cx.listener(|s, _: &Undo, w, cx| s.undo(true, w, cx)))
             .on_action(cx.listener(|s, _: &Redo, w, cx| s.undo(false, w, cx)))
             .on_action(cx.listener(|s, _: &Import, w, cx| s.choose_files(w, cx)))
             .on_action(cx.listener(|s, _: &Export, w, cx| s.ask_export(w, cx)))
+            .on_action(cx.listener(|s, _: &NewPlaylist, w, cx| s.new_playlist(Vec::new(), w, cx)))
             .on_action(cx.listener(|s, _: &AddDrop, _, cx| s.add_drop(cx)))
             .on_action(cx.listener(|s, _: &ZoomIn, _, cx| s.zoom_by(-1, cx)))
             .on_action(cx.listener(|s, _: &ZoomOut, _, cx| s.zoom_by(1, cx)))
@@ -1774,6 +1852,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-]", NextDropB, here),
         KeyBinding::new("shift-enter", LoadSelectedB, here),
         KeyBinding::new("cmd-backspace", RemoveSelected, here),
+        KeyBinding::new("backspace", RemoveSelected, here),
+        KeyBinding::new("delete", RemoveSelected, here),
+        KeyBinding::new("cmd-n", NewPlaylist, None),
         KeyBinding::new("cmd-z", Undo, here),
         KeyBinding::new("cmd-shift-z", Redo, here),
         KeyBinding::new("cmd-o", Import, None),
@@ -1801,6 +1882,8 @@ pub fn init(cx: &mut App) {
         menu(
             "File",
             vec![
+                MenuItem::action("New Playlist", NewPlaylist),
+                MenuItem::separator(),
                 MenuItem::action("Import…", Import),
                 MenuItem::action("Export…", Export),
                 MenuItem::separator(),
@@ -1814,7 +1897,7 @@ pub fn init(cx: &mut App) {
                 MenuItem::action("Redo", Redo),
                 MenuItem::separator(),
                 MenuItem::action("Find", Search),
-                MenuItem::action("Remove from the Collection…", RemoveSelected),
+                MenuItem::action("Remove Track", RemoveSelected),
             ],
         ),
         menu(

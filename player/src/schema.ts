@@ -60,11 +60,15 @@ const Drop = z
   })
 export type Drop = z.infer<typeof Drop>
 
+/** Decides how the Preparation App finds a track's parts. */
+export const Genre = z.enum(["edm", "pop", "rock", "hiphop"])
+
 export const Track = z
   .object({
     id: z.int().nonnegative(),
     title: z.string().trim().min(1),
     artist: z.string().trim().min(1),
+    genre: Genre.default("edm"),
     grid: Grid,
     /** Seconds. */
     duration: z.number().positive(),
@@ -96,13 +100,39 @@ export const Track = z
   })
 export type Track = z.infer<typeof Track>
 
-export const Library = z.object({
-  version: z.literal(2),
-  // At least one track.
+/** Tracks the user has put together, by their ids and in their order. */
+const Playlist = z.object({
+  id: z.int().nonnegative(),
+  name: z.string().trim().min(1),
   tracks: z
-    .tuple([Track], Track)
-    .refine((all) => new Set(all.map((t) => t.id)).size === all.length, "Track ids must be unique"),
+    .array(z.int().nonnegative())
+    .min(1)
+    .refine((all) => new Set(all).size === all.length, "A playlist has each track once"),
 })
+export type Playlist = z.infer<typeof Playlist>
+
+export const Library = z
+  .object({
+    version: z.literal(2),
+    // At least one track.
+    tracks: z
+      .tuple([Track], Track)
+      .refine(
+        (all) => new Set(all.map((t) => t.id)).size === all.length,
+        "Track ids must be unique",
+      ),
+    playlists: z
+      .array(Playlist)
+      .refine((all) => new Set(all.map((p) => p.id)).size === all.length, "Ids must be unique")
+      .default([]),
+  })
+  .refine(
+    (l) => {
+      const ids = new Set(l.tracks.map((t) => t.id))
+      return l.playlists.every((p) => p.tracks.every((id) => ids.has(id)))
+    },
+    { path: ["playlists"], message: "Playlists can only have tracks from the library" },
+  )
 export type Library = z.infer<typeof Library>
 
 export const LEAD_IN = { min: 10, max: 90, step: 5, fallback: 30 } as const

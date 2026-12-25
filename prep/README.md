@@ -16,9 +16,11 @@ While developing, run `cargo run` in `prep/`.
 ## Prepare a track
 
 1. **Import** songs, or drop files or folders on the list. The files stay where they are.
+   Each gets the genre its folder is named after, or the one in its tag, or else EDM.
+   If you move the files to another folder nearby, the app finds them the next time it starts.
 2. **Grid:** turn on the metronome and listen. Move the grid until the tall lines sit on the kicks.
    For a mash-up, put the playhead where the tempo changes and press **Tempo change here**.
-3. **Parts:** the app suggests drops where the bass comes back. Listen to each one's lead-in, then press
+3. **Parts:** the app suggests drops where the bass comes back in EDM, and at each chorus in Pop, Rock and HipHop. Listen to each one's lead-in, then press
    **They're right**. A track with unchecked suggestions is not exported.
    To mark parts yourself, play to where a part starts and press `1` for the rest loop, `2` for the build-up or `3` for the drop.
    The **intro** (before the first verse) and **outro** (after the last drop) are found too. The phone fades a song in over
@@ -26,6 +28,15 @@ While developing, run `cargo run` in `prep/`.
    Drag the edges to adjust. **+** adds another drop. Right-click a track to have its parts suggested again.
 4. **Lead-in:** hear what the phone will play after Start set.
 5. **Export**, then upload the folder.
+
+## Playlists and genres
+
+Press **+** beside Playlists, type a name and press Enter. Then drag tracks onto it, or right-click a track and pick
+**Add to playlist**. Inside a playlist, drag tracks up or down to change their order. Files you import while a
+playlist is open join it. Right-click a playlist to rename or delete it, or to set the genre of all its tracks.
+
+Right-click a track to change its genre. Its parts are then found again in the new way, unless you have already
+said that they're right.
 
 ## Keys
 
@@ -41,6 +52,8 @@ While developing, run `cargo run` in `prep/`.
 | S | Play from Start set |
 | Home | Back to the rest loop |
 | Enter | Load the selected track |
+| Delete | Take the selected track out of the playlist, or out of the collection |
+| ⌘N | New playlist |
 | ⌘Z, ⇧⌘Z | Undo, redo |
 | ⌘1 to ⌘4 | Grid, Parts, Lead-in, Two players |
 | ⌘O, ⌘E, ⌘F | Import, export, search |

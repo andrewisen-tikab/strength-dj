@@ -3,7 +3,7 @@ use super::{
     decks::{GREEN, color, icon},
     *,
 };
-use crate::track::{Status, clock};
+use crate::track::{Genre, Status, clock};
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
@@ -21,12 +21,14 @@ pub enum Filter {
     All,
     Ready,
     Unfinished,
+    Playlist(u32),
 }
 
 impl Filter {
     pub fn takes(self, track: &Track) -> bool {
         match self {
-            Self::All => true,
+            // A playlist knows its own tracks.
+            Self::All | Self::Playlist(_) => true,
             Self::Ready => track.status().is_ready(),
             Self::Unfinished => !track.status().is_ready(),
         }
@@ -38,6 +40,7 @@ pub struct Row {
     pub id: u32,
     title: SharedString,
     artist: SharedString,
+    genre: Genre,
     bpm: SharedString,
     tempo: f64,
     duration: f64,
@@ -69,6 +72,7 @@ impl Row {
             id: t.id,
             title: t.title.clone().into(),
             artist: t.artist.clone().into(),
+            genre: t.genre,
             bpm: t.grid.text().into(),
             tempo: t.grid.tempos()[0].bpm,
             duration: t.duration,
@@ -126,6 +130,10 @@ pub struct Rows {
     columns: Vec<Column>,
     sort: Option<(usize, bool)>,
     two: bool,
+    /// The rows are a playlist, in the user's own order.
+    listed: bool,
+    /// That playlist has no tracks yet.
+    empty: bool,
 }
 
 impl Rows {
@@ -134,24 +142,25 @@ impl Rows {
             Column::new("preview", "Preview").width(px(230.)).min_width(px(120.)),
             Column::new("title", "Track").width(px(340.)).min_width(px(160.)).sortable(),
             Column::new("artist", "Artist").width(px(180.)).min_width(px(80.)).sortable(),
+            Column::new("genre", "Genre").width(px(84.)).sortable(),
             Column::new("bpm", "BPM").width(px(86.)).text_right().sortable(),
             Column::new("time", "Time").width(px(76.)).text_right().sortable(),
             Column::new("drops", "Drops").width(px(82.)).text_right().sortable(),
             Column::new("status", "Status").width(px(290.)).min_width(px(120.)).sortable(),
         ];
-        Self { app, rows: Vec::new(), columns, sort: None, two: false }
+        Self { app, rows: Vec::new(), columns, sort: None, two: false, listed: false, empty: false }
     }
 
-    pub fn set(&mut self, rows: Vec<Row>, two: bool) {
+    pub fn set(&mut self, rows: Vec<Row>, two: bool, listed: bool, empty: bool) {
         self.rows = rows;
-        self.two = two;
+        (self.two, self.listed, self.empty) = (two, listed, empty);
         self.order();
     }
 
     /// Shares the width between the columns that can do with more or less of it.
     pub fn fit(&mut self, width: Pixels) {
-        let shares = [(0, 0.2), (1, 0.34), (2, 0.2), (6, 0.26)];
-        let numbers = [3, 4, 5].iter().fold(px(0.), |sum, i| sum + self.columns[*i].width);
+        let shares = [(0, 0.2), (1, 0.34), (2, 0.2), (7, 0.26)];
+        let numbers = [3, 4, 5, 6].iter().fold(px(0.), |sum, i| sum + self.columns[*i].width);
         for (i, share) in shares {
             self.columns[i].width = ((width - numbers) * share).max(px(120.));
         }
@@ -160,7 +169,9 @@ impl Rows {
     fn order(&mut self) {
         let Some((column, up)) = self.sort else {
             // Newest first would hide what was just added below the fold; ids follow the order added.
-            self.rows.sort_by_key(|r| r.id);
+            if !self.listed {
+                self.rows.sort_by_key(|r| r.id);
+            }
             return;
         };
         let lower = |s: &SharedString| s.to_lowercase();
@@ -168,9 +179,10 @@ impl Rows {
             let order = match column {
                 1 => lower(&a.title).cmp(&lower(&b.title)),
                 2 => lower(&a.artist).cmp(&lower(&b.artist)),
-                3 => a.tempo.total_cmp(&b.tempo),
-                4 => a.duration.total_cmp(&b.duration),
-                5 => a.drops.cmp(&b.drops),
+                3 => a.genre.cmp(&b.genre),
+                4 => a.tempo.total_cmp(&b.tempo),
+                5 => a.duration.total_cmp(&b.duration),
+                6 => a.drops.cmp(&b.drops),
                 _ => (!a.status.is_ready(), a.status.text())
                     .cmp(&(!b.status.is_ready(), b.status.text())),
             };
@@ -213,10 +225,11 @@ impl TableDelegate for Rows {
         Some(match col {
             1 => row.title.clone(),
             2 => row.artist.clone(),
-            3 => row.bpm.clone(),
-            4 => clock(row.duration, false).into(),
-            5 => row.drops.to_string().into(),
-            6 => row.status.text().into(),
+            3 => row.genre.name().into(),
+            4 => row.bpm.clone(),
+            5 => clock(row.duration, false).into(),
+            6 => row.drops.to_string().into(),
+            7 => row.status.text().into(),
             _ => return None,
         })
     }
@@ -235,7 +248,17 @@ impl TableDelegate for Rows {
             thumb: r.thumb.clone(),
             held: point(px(0.), px(0.)),
         };
-        row.on_drag(carried, |c, held, _, cx| cx.new(|_| Carried { held, ..c.clone() }))
+        let row = row.on_drag(carried, |c, held, _, cx| cx.new(|_| Carried { held, ..c.clone() }));
+        if !self.listed || self.sort.is_some() {
+            return row;
+        }
+        // A playlist in its own order can be put in another one by dragging.
+        let (app, at) = (self.app.clone(), r.id);
+        row.drag_over::<Carried>(|e, _, _, _| e.bg(rgb(0x3b82f6).opacity(0.25))).on_drop(
+            move |track: &Carried, _, cx| {
+                let _ = app.update(cx, |app, cx| app.move_in_playlist(track.id, at, cx));
+            },
+        )
     }
 
     fn render_td(
@@ -288,9 +311,10 @@ impl TableDelegate for Rows {
                 }))
                 .into_any_element(),
             2 => div().truncate().text_color(muted).child(row.artist.clone()).into_any_element(),
-            3 => row.bpm.clone().into_any_element(),
-            4 => clock(row.duration, false).into_any_element(),
-            5 => div()
+            3 => div().text_color(muted).child(row.genre.name()).into_any_element(),
+            4 => row.bpm.clone().into_any_element(),
+            5 => clock(row.duration, false).into_any_element(),
+            6 => div()
                 .when(row.drops == 0, |e| e.text_color(muted))
                 .child(row.drops.to_string())
                 .into_any_element(),
@@ -321,10 +345,38 @@ impl TableDelegate for Rows {
         &mut self,
         ix: usize,
         menu: PopupMenu,
-        _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        window: &mut Window,
+        cx: &mut Context<TableState<Self>>,
     ) -> PopupMenu {
-        let Some(id) = self.rows.get(ix).map(|r| r.id) else { return menu };
+        let Some((id, genre)) = self.rows.get(ix).map(|r| (r.id, r.genre)) else { return menu };
+        let app = self.app.clone();
+        let genres = PopupMenu::build(window, cx, move |menu, _, _| {
+            Genre::ALL.into_iter().fold(menu, |menu, to| {
+                let app = app.clone();
+                menu.item(PopupMenuItem::new(to.name()).checked(to == genre).on_click(
+                    move |_, window, cx| {
+                        let _ = app.update(cx, |app, cx| app.set_genre(&[id], to, window, cx));
+                    },
+                ))
+            })
+        });
+        let app = self.app.clone();
+        let lists: Vec<(u32, String)> = app.upgrade().map_or(Vec::new(), |app| {
+            app.read(cx).saved.playlists.iter().map(|p| (p.id, p.name.clone())).collect()
+        });
+        let playlists = PopupMenu::build(window, cx, move |menu, _, _| {
+            let any = !lists.is_empty();
+            let menu = lists.into_iter().fold(menu, |menu, (list, name)| {
+                let app = app.clone();
+                menu.item(PopupMenuItem::new(name).on_click(move |_, window, cx| {
+                    let _ = app.update(cx, |app, cx| app.add_to_playlist(list, id, window, cx));
+                }))
+            });
+            let menu = if any { menu.separator() } else { menu };
+            menu.item(PopupMenuItem::new("New playlist").on_click(move |_, window, cx| {
+                let _ = app.update(cx, |app, cx| app.new_playlist(vec![id], window, cx));
+            }))
+        });
         let item = |label: &'static str,
                     act: fn(&mut Prep, u32, &mut Window, &mut Context<Prep>)| {
             let app = self.app.clone();
@@ -338,7 +390,14 @@ impl TableDelegate for Rows {
         } else {
             menu.item(item("Load", |s, id, w, cx| s.load(0, id, w, cx)))
         };
-        menu.separator()
+        let menu = menu.separator().item(PopupMenuItem::submenu("Add to playlist", playlists));
+        let menu = if self.listed {
+            menu.item(item("Remove from this playlist", |s, id, _, cx| s.take_out(id, cx)))
+        } else {
+            menu
+        };
+        menu.item(PopupMenuItem::submenu("Genre", genres))
+            .separator()
             .item(item("Edit details…", |s, id, w, cx| s.edit_details(id, w, cx)))
             .item(item("Detect the beatgrid again", |s, id, w, cx| s.detect_again(id, w, cx)))
             .item(item("Suggest the parts again", |s, id, w, cx| s.suggest_again(id, w, cx)))
@@ -356,11 +415,12 @@ impl TableDelegate for Rows {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        h_flex()
-            .size_full()
-            .justify_center()
-            .text_color(cx.theme().muted_foreground)
-            .child("No tracks match")
+        let text = if self.empty {
+            "Drag tracks from All tracks onto this playlist, or drop files here"
+        } else {
+            "No tracks match"
+        };
+        h_flex().size_full().justify_center().text_color(cx.theme().muted_foreground).child(text)
     }
 }
 
@@ -374,7 +434,16 @@ impl Prep {
             (Filter::Ready, "Ready", "circle-check", ready),
             (Filter::Unfinished, "Unfinished", "circle-dashed", all - ready),
         ];
-        let title = items.iter().find(|i| i.0 == self.filter).map_or("", |i| i.1);
+        let playlist = match self.filter {
+            Filter::Playlist(id) => self.saved.playlist(id).map(|p| p.name.clone()),
+            _ => None,
+        };
+        let add_to =
+            playlist.as_ref().map_or("Add to the collection".into(), |p| format!("Add to {p}"));
+        let title: SharedString = match playlist {
+            Some(name) => name.into(),
+            None => items.iter().find(|i| i.0 == self.filter).map_or("", |i| i.1).into(),
+        };
         let side = v_flex()
             .w(px(200.))
             .flex_none()
@@ -405,7 +474,8 @@ impl Prep {
                     .child(div().flex_1().child(name))
                     .child(div().text_xs().text_color(muted).child(count.to_string()))
                     .test_support()
-            }));
+            }))
+            .child(self.playlists(cx));
         let picked = self.selected(cx);
         let load = |deck: usize| {
             cx.listener(move |s: &mut Self, _: &ClickEvent, window, cx| {
@@ -505,7 +575,7 @@ impl Prep {
                     .border_color(rgb(0x3b82f6))
                     .bg(rgb(0x0b1530).opacity(0.94))
                     .child(icon("download").size(px(26.)))
-                    .child(div().text_lg().font_semibold().child("Add to the collection"))
+                    .child(div().text_lg().font_semibold().child(add_to))
                     .child(
                         div().text_sm().text_color(muted).child("Your files stay where they are."),
                     ),

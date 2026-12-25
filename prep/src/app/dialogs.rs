@@ -338,12 +338,13 @@ impl Prep {
         let Some(player) = find_player() else { return };
         let (store, tracks, to) =
             (self.store.clone(), self.saved.tracks.clone(), self.saved.export_to.clone());
+        let playlists = self.saved.playlists.clone();
         let done = Arc::new(AtomicUsize::new(0));
         let total = tracks.iter().filter(|t| t.status().is_ready()).count();
         self.exporting = Some((done.clone(), total));
         let folder = to.clone();
         let work = cx.background_spawn(async move {
-            export(&store, &tracks, &player, &to, |n| done.store(n, Ordering::Relaxed))
+            export(&store, &tracks, &playlists, &player, &to, |n| done.store(n, Ordering::Relaxed))
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;

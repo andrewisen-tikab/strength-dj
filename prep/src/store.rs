@@ -4,21 +4,56 @@ use crate::{
     decode::{decode, name_from_file, read_tags},
     grid::{Bars, Grid, Tempo},
     parts,
-    track::{Drop, Ends, Parts, Track},
+    track::{Drop, Ends, Genre, Parts, Track},
 };
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
+    ffi::OsString,
     fs,
     io::Cursor,
     path::{Path, PathBuf},
 };
 
+/// Tracks the user has put together, in their order. A track can be in any number of them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Playlist {
+    pub id: u32,
+    pub name: String,
+    /// Their ids, each once.
+    pub tracks: Vec<u32>,
+}
+
+impl Playlist {
+    /// Puts a track last, and says whether it was not there already.
+    pub fn add(&mut self, id: u32) -> bool {
+        let new = !self.tracks.contains(&id);
+        if new {
+            self.tracks.push(id);
+        }
+        new
+    }
+
+    /// Moves a track to where another one is.
+    pub fn place(&mut self, id: u32, at: u32) {
+        let find = |id: u32| self.tracks.iter().position(|t| *t == id);
+        if let (Some(from), Some(to)) = (find(id), find(at)) {
+            let id = self.tracks.remove(from);
+            self.tracks.insert(to, id);
+        }
+    }
+}
+
+const VERSION: u32 = 2;
+
 #[derive(Serialize, Deserialize)]
 pub struct Collection {
     version: u32,
     pub tracks: Vec<Track>,
+    #[serde(default)]
+    pub playlists: Vec<Playlist>,
     /// The longest build-up to play, in seconds, as in the Player.
     pub longest: f64,
     pub export_to: PathBuf,
@@ -28,12 +63,95 @@ impl Default for Collection {
     fn default() -> Self {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         Self {
-            version: 1,
+            version: VERSION,
             tracks: Vec::new(),
+            playlists: Vec::new(),
             longest: 30.,
             export_to: home.join("Music/Strength DJ export"),
         }
     }
+}
+
+impl Collection {
+    pub fn playlist(&self, id: u32) -> Option<&Playlist> {
+        self.playlists.iter().find(|p| p.id == id)
+    }
+
+    pub fn playlist_mut(&mut self, id: u32) -> Option<&mut Playlist> {
+        self.playlists.iter_mut().find(|p| p.id == id)
+    }
+
+    pub fn new_playlist(&mut self, name: &str, tracks: Vec<u32>) -> u32 {
+        let id = self.playlists.iter().map(|p| p.id + 1).max().unwrap_or(0);
+        self.playlists.push(Playlist { id, name: name.to_owned(), tracks });
+        id
+    }
+
+    /// Finds files again that have moved to another folder near the old one, such as after sorting
+    /// them, and says how many. A file has to have kept its name, and be the only one with it.
+    pub fn find_moved(&mut self) -> usize {
+        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let mut names: HashMap<PathBuf, HashMap<OsString, Vec<PathBuf>>> = HashMap::new();
+        let known: Vec<PathBuf> = self.tracks.iter().map(|t| t.path.clone()).collect();
+        let mut count = 0;
+        for track in self.tracks.iter_mut().filter(|t| !t.path.exists()) {
+            let Some(near) = track.path.ancestors().skip(1).find(|p| p.is_dir()) else { continue };
+            // Never searches a whole disk or home folder.
+            if home.starts_with(near) || near.components().count() < 4 {
+                continue;
+            }
+            let files = names.entry(near.to_owned()).or_insert_with(|| files_in(near));
+            let same = track.path.file_name().and_then(|n| files.get(n));
+            if let Some([only]) = same.map(Vec::as_slice)
+                && !known.contains(only)
+            {
+                track.path.clone_from(only);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    /// Takes a track out of the collection and every playlist.
+    pub fn remove(&mut self, id: u32) {
+        self.tracks.retain(|t| t.id != id);
+        self.playlists.iter_mut().for_each(|p| p.tracks.retain(|t| *t != id));
+    }
+
+    /// Takes playlists back from a Player, for the tracks that got a new id here.
+    pub fn adopt_playlists(&mut self, from: &[Playlist], ids: &HashMap<u32, u32>) {
+        for list in from {
+            let tracks: Vec<u32> = list.tracks.iter().filter_map(|t| ids.get(t).copied()).collect();
+            match self.playlists.iter_mut().find(|p| p.name == list.name) {
+                Some(own) => tracks.into_iter().for_each(|t| _ = own.add(t)),
+                None => _ = self.new_playlist(&list.name, tracks),
+            }
+        }
+    }
+}
+
+/// The files in a folder and the folders in it, by name.
+fn files_in(folder: &Path) -> HashMap<OsString, Vec<PathBuf>> {
+    let mut all: HashMap<OsString, Vec<PathBuf>> = HashMap::new();
+    let mut folders = vec![folder.to_owned()];
+    let mut seen = 0;
+    while let Some(folder) = folders.pop() {
+        for file in fs::read_dir(folder).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > 20_000 {
+                return all;
+            }
+            // Links are left out, since they can go round in circles.
+            match file.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(file.path()),
+                Ok(kind) if kind.is_file() => {
+                    all.entry(file.file_name()).or_default().push(file.path());
+                }
+                _ => {}
+            }
+        }
+    }
+    all
 }
 
 #[derive(Clone)]
@@ -77,9 +195,15 @@ impl Store {
             return Ok(Collection::default());
         }
         let text = fs::read(self.file())?;
-        let saved: Collection = serde_json::from_slice(&text)
+        let mut saved: Collection = serde_json::from_slice(&text)
             .with_context(|| format!("{} could not be read", self.file().display()))?;
-        ensure!(saved.version == 1, "The collection was saved by a newer version of the app");
+        ensure!(saved.version <= VERSION, "The collection was saved by a newer version of the app");
+        // Everything from before there were playlists and genres is EDM.
+        if saved.version == 1 && !saved.tracks.is_empty() {
+            let all = saved.tracks.iter().map(|t| t.id).collect();
+            saved.new_playlist("EDM", all);
+        }
+        saved.version = VERSION;
         for t in &saved.tracks {
             ensure!(
                 Grid::from_tempos(t.grid.tempos().to_vec()).is_some(),
@@ -130,14 +254,15 @@ impl Store {
             .with_context(|| format!("There is no file at {}", path.display()))?;
         let audio = decode(path)?;
         let tags = read_tags(path);
-        let Analysis { wave, grid } = analyse(&audio);
+        let genre = Genre::of(path, tags.genre.as_deref());
+        let Analysis { wave, grid } = analyse(&audio, genre);
         let (title, artist) = name_from_file(path);
         let title = tags.title.unwrap_or(title);
         let artist = tags.artist.unwrap_or(artist);
         self.save_wave(id, &wave)?;
         let color = self.save_cover(id, tags.cover.as_deref(), &title)?;
         let grid = grid.unwrap_or_else(|| Grid::steady(tags.bpm.unwrap_or(128.), 0.));
-        let found = parts::suggest(&audio, &grid);
+        let found = parts::suggest(genre, &audio, &grid);
         let mut track = Track {
             id,
             path: path.to_owned(),
@@ -150,6 +275,7 @@ impl Store {
             grid_checked: false,
             parts: Parts::New,
             ends: None,
+            genre,
         };
         track.suggest(found);
         Ok(track)
@@ -209,9 +335,14 @@ fn plain_cover(seed: &str) -> DynamicImage {
 #[derive(Deserialize)]
 pub struct PlayerLibrary {
     pub tracks: Vec<PlayerTrack>,
+    #[serde(default)]
+    pub playlists: Vec<Playlist>,
 }
 #[derive(Deserialize)]
 pub struct PlayerTrack {
+    pub id: u32,
+    #[serde(default)]
+    genre: Genre,
     pub title: String,
     pub artist: String,
     grid: Vec<Tempo>,
@@ -245,6 +376,7 @@ impl Store {
         track.grid = Grid::from_tempos(from.grid.clone()).context("Its beatgrid is not valid")?;
         track.title.clone_from(&from.title);
         track.artist.clone_from(&from.artist);
+        track.genre = from.genre;
         track.grid_checked = true;
         track.parts = Parts::Checked;
         track.drops = from
@@ -277,6 +409,59 @@ mod tests {
         assert_eq!(store.load().unwrap().tracks, all.tracks);
         fs::write(store.file(), "{ broken").unwrap();
         assert!(store.load().is_err());
+    }
+
+    #[test]
+    fn puts_what_was_there_before_playlists_in_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path().to_owned()).unwrap();
+        let track = |id| Track { id, ..crate::track::tests::track() };
+        let old = Collection { version: 1, tracks: vec![track(4), track(7)], ..Default::default() };
+        store.save(&old).unwrap();
+        let mut now = store.load().unwrap();
+        assert_eq!(now.playlists, [Playlist { id: 0, name: "EDM".into(), tracks: vec![4, 7] }]);
+        // Only once, so that it can be deleted.
+        now.playlists.clear();
+        store.save(&now).unwrap();
+        assert!(store.load().unwrap().playlists.is_empty());
+    }
+
+    #[test]
+    fn finds_files_that_moved() {
+        let dir = tempfile::tempdir().unwrap();
+        let music = dir.path().join("a/b/music");
+        for sub in ["EDM/new", "Pop", "Rock"] {
+            fs::create_dir_all(music.join(sub)).unwrap();
+        }
+        for file in ["EDM/new/one.mp3", "Pop/two.mp3", "Rock/two.mp3"] {
+            fs::write(music.join(file), "").unwrap();
+        }
+        let track = |name| Track { path: music.join(name), ..crate::track::tests::track() };
+        let tracks = ["one.mp3", "two.mp3", "three.mp3", "Pop/two.mp3"].map(track).to_vec();
+        let mut all = Collection { tracks, ..Default::default() };
+        assert_eq!(all.find_moved(), 1);
+        // Two files could be the second one, so the user has to say which.
+        let now: Vec<_> = all.tracks.iter().map(|t| t.path.strip_prefix(&music).unwrap()).collect();
+        let want = ["EDM/new/one.mp3", "two.mp3", "three.mp3", "Pop/two.mp3"].map(Path::new);
+        assert_eq!(now, want);
+    }
+
+    #[test]
+    fn changes_playlists() {
+        let mut all = Collection::default();
+        let id = all.new_playlist("Legs", vec![1, 2, 3]);
+        let list = all.playlist_mut(id).unwrap();
+        assert!(list.add(4) && !list.add(2));
+        list.place(1, 3);
+        assert_eq!(list.tracks, [2, 3, 1, 4]);
+        list.place(4, 2);
+        assert_eq!(list.tracks, [4, 2, 3, 1]);
+        all.remove(2);
+        assert_eq!(all.playlist(id).unwrap().tracks, [4, 3, 1]);
+        let from = ["Legs", "Arms"].map(|n| Playlist { id: 9, name: n.into(), tracks: vec![1, 5] });
+        all.adopt_playlists(&from, &HashMap::from([(1, 11)]));
+        assert_eq!(all.playlist(id).unwrap().tracks, [4, 3, 1, 11]);
+        assert_eq!((all.playlists.len(), &all.playlists[1].tracks), (2, &vec![11]));
     }
 
     #[test]

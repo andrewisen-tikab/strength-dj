@@ -28,6 +28,7 @@ import { Engine, type Mode } from "./engine"
 import {
   Bars,
   ChevronDown,
+  ChevronLeft,
   Library as LibraryIcon,
   Minus,
   Pause,
@@ -42,7 +43,7 @@ import {
 import { barAt, beats, lasts, tempoText } from "./lead-in"
 import { calm, reorder } from "./motion"
 import { allAudio, audioQuery } from "./queries"
-import { LEAD_IN, LeadInTarget, type Library, SortOrder, type Track } from "./schema"
+import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
 import { load, save } from "./storage"
 import { Ahead, Waveform } from "./wave"
 
@@ -73,9 +74,30 @@ const Title = (p: { children: JSX.Element; side?: JSX.Element }) => (
   </div>
 )
 
-export function Player(props: { tracks: Library["tracks"] }) {
-  // The library is read once per visit, so this never changes.
+const amount = (n: number) => `${n} ${n === 1 ? "track" : "tracks"}`
+
+/** The covers of the first four tracks, or of one if there are fewer. */
+const Cover = (p: { list: Track[]; class: string }) => (
+  <span
+    class={cn(
+      "grid shrink-0 overflow-hidden rounded-[5px]",
+      p.list.length >= 4 && "grid-cols-2",
+      p.class,
+    )}
+    aria-hidden="true"
+  >
+    <For each={p.list.slice(0, p.list.length >= 4 ? 4 : 1)}>
+      {(t) => <img src={t.thumb} alt="" class="size-full object-cover" />}
+    </For>
+  </span>
+)
+
+export function Player(props: { tracks: Library["tracks"]; playlists: Library["playlists"] }) {
+  // The library is read once per visit, so these never change.
   const tracks = untrack(() => props.tracks)
+  const playlists = untrack(() => props.playlists)
+  const byId = new Map(tracks.map((t) => [t.id, t]))
+  const tracksOf = (p: Playlist) => p.tracks.flatMap((id) => byId.get(id) ?? [])
   const client = useQueryClient()
   const [mode, setMode] = createSignal<Mode>("rest")
   const [track, setTrack] = createSignal<Track>(tracks[0])
@@ -88,6 +110,8 @@ export function Player(props: { tracks: Library["tracks"] }) {
   const [target, setTargetValue] = createSignal(load("target", LeadInTarget, LEAD_IN.fallback))
   const [query, setQuery] = createSignal("")
   const [order, setOrder] = createSignal<SortOrder>("added")
+  /** The playlist that is open in the library. */
+  const [playlist, setPlaylist] = createSignal<Playlist | undefined>(undefined)
   const [loading, setLoading] = createSignal<Track | undefined>(undefined)
   const [failed, setFailed] = createSignal<Track | undefined>(undefined)
   const [count, setCount] = createSignal(0)
@@ -105,6 +129,9 @@ export function Player(props: { tracks: Library["tracks"] }) {
   const [returning, setReturning] = createSignal(false)
   let root!: HTMLDivElement
   let rows!: HTMLDivElement
+  let scroller!: HTMLDivElement
+  /** How far down the library was when a playlist was opened. */
+  let left = 0
   /** The time to the drop, rounded like the button says it. The countdown never opens on more. */
   let promised = Infinity
   let move: ((s: number) => void) | undefined
@@ -284,13 +311,20 @@ export function Player(props: { tracks: Library["tracks"] }) {
           paused: "Paused",
         }[mode()]
   const sorted = createMemo(() => {
-    const o = order()
+    const o = order(),
+      p = playlist(),
+      list = p ? tracksOf(p) : tracks
     return o === "added"
-      ? tracks
-      : tracks.toSorted((a, b) =>
-          o === "bpm" ? liftBpm(a) - liftBpm(b) : a[o].localeCompare(b[o]),
-        )
+      ? list
+      : list.toSorted((a, b) => (o === "bpm" ? liftBpm(a) - liftBpm(b) : a[o].localeCompare(b[o])))
   })
+  const orderName = (o: SortOrder) => (o === "added" && playlist() ? "Playlist order" : ORDER[o])
+  const openPlaylist = (p: Playlist | undefined) => {
+    if (p) left = scroller.scrollTop
+    setPlaylist(p)
+    flush()
+    scroller.scrollTop = p ? 0 : left
+  }
   const found = createMemo(() => {
     const q = query().trim().toLowerCase()
     return tracks.filter((t) => `${t.title} ${t.artist}`.toLowerCase().includes(q))
@@ -451,6 +485,34 @@ export function Player(props: { tracks: Library["tracks"] }) {
       </div>
     </div>
   )
+  const SortMenu = () => (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        class="-mr-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-[15px] text-sub outline-none hover:text-white focus-visible:outline-2 focus-visible:outline-white [&_svg]:size-4"
+        aria-label={`Sort by ${orderName(order())}`}
+      >
+        {orderName(order())}
+        <Sort />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent class="dark min-w-44">
+        <For each={SortOrder.options}>
+          {(o) => (
+            <DropdownMenuItem
+              class={cn("h-10 text-[15px] text-sub", o === order() && "font-bold text-white")}
+              onClick={() =>
+                reorder(rows, () => {
+                  setOrder(o)
+                  flush()
+                })
+              }
+            >
+              {orderName(o)}
+            </DropdownMenuItem>
+          )}
+        </For>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
   const Browse = () => (
     <section aria-label="Browse" class="flex h-full min-h-0 flex-col pt-[env(safe-area-inset-top)]">
       <Show when={wide()}>
@@ -473,44 +535,71 @@ export function Player(props: { tracks: Library["tracks"] }) {
         </nav>
       </Show>
       <div
+        ref={scroller}
         class={cn("min-h-0 flex-1 overflow-y-auto overscroll-contain", wide() ? "pb-4" : "pb-24")}
       >
         <Show when={tab() === "library"}>
-          <Title
-            side={
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  class="-mr-2 flex h-11 items-center gap-1.5 rounded-full px-2 text-[15px] text-sub outline-none hover:text-white focus-visible:outline-2 focus-visible:outline-white [&_svg]:size-4"
-                  aria-label={`Sort by ${ORDER[order()]}`}
-                >
-                  {ORDER[order()]}
-                  <Sort />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent class="dark min-w-44">
-                  <For each={SortOrder.options}>
-                    {(o) => (
-                      <DropdownMenuItem
-                        class={cn(
-                          "h-10 text-[15px] text-sub",
-                          o === order() && "font-bold text-white",
-                        )}
-                        onClick={() =>
-                          reorder(rows, () => {
-                            setOrder(o)
-                            flush()
-                          })
-                        }
+          <Show
+            when={playlist()}
+            fallback={
+              <>
+                <Title side={<Show when={!playlists.length}>{<SortMenu />}</Show>}>Library</Title>
+                <Show when={playlists.length}>
+                  <h2 class="px-4 pt-4 pb-1 text-[17px] font-bold">Playlists</h2>
+                  <For each={playlists}>
+                    {(p) => (
+                      <button
+                        type="button"
+                        class="flex w-full items-center gap-3 px-4 py-2 text-left outline-none hover:bg-white/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white active:bg-white/10"
+                        onClick={() => openPlaylist(p)}
                       >
-                        {ORDER[o]}
-                      </DropdownMenuItem>
+                        <Cover list={tracksOf(p)} class="size-16" />
+                        <span class="min-w-0">
+                          <span class="block truncate text-[15px] leading-[21px] font-bold">
+                            {p.name}
+                          </span>
+                          <span class="block text-[13px] leading-[21px] text-sub">
+                            {amount(p.tracks.length)}
+                          </span>
+                        </span>
+                      </button>
                     )}
                   </For>
-                </DropdownMenuContent>
-              </DropdownMenu>
+                  <div class="flex items-center justify-between px-4 pt-3">
+                    <h2 class="text-[17px] font-bold">All tracks</h2>
+                    <SortMenu />
+                  </div>
+                </Show>
+              </>
             }
           >
-            Library
-          </Title>
+            {(p) => (
+              <div class="animate-appear">
+                <div class="px-2 pt-3">
+                  <button
+                    type="button"
+                    class="flex h-11 items-center gap-1 rounded-full pr-3 pl-1 text-[15px] text-sub outline-none hover:text-white focus-visible:outline-2 focus-visible:outline-white"
+                    onClick={() => openPlaylist(undefined)}
+                  >
+                    <ChevronLeft class="size-6" />
+                    Library
+                  </button>
+                </div>
+                <div class="flex items-center gap-4 px-4 pt-1">
+                  <Cover list={tracksOf(p())} class="size-28" />
+                  <div class="min-w-0">
+                    <h1 class="line-clamp-2 text-[26px] leading-8 font-extrabold tracking-[-0.02em]">
+                      {p().name}
+                    </h1>
+                    <p class="mt-1 text-[15px] text-sub">{amount(p().tracks.length)}</p>
+                  </div>
+                </div>
+                <div class="flex justify-end px-4 pt-2">
+                  <SortMenu />
+                </div>
+              </div>
+            )}
+          </Show>
           <div ref={rows} class="pt-2">
             <Tracks list={sorted()} none={null} />
           </div>
@@ -562,7 +651,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
                       <span class="min-w-0">
                         <span class="block truncate text-[15px] leading-[21px] font-bold">{a}</span>
                         <span class="block text-[13px] leading-[21px] text-sub">
-                          {own.length} {own.length === 1 ? "track" : "tracks"}
+                          {amount(own.length)}
                         </span>
                       </span>
                     </button>

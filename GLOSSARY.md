@@ -16,6 +16,14 @@ _Avoid_: Workout app, web app
 A single song from the user's own music files, chosen by the user during training.
 _Avoid_: Song, audio file
 
+**Playlist**:
+A named selection of **Tracks** in an order the user chooses. A **Track** can be in any number of them.
+_Avoid_: Folder, crate
+
+**Genre**:
+Which of EDM, Pop, Rock and HipHop a **Track** belongs to. It decides how the **Beatgrid** and the parts are suggested, and nothing else.
+_Avoid_: Style, category
+
 ### Preparing a track
 
 **Beatgrid**:
@@ -46,7 +54,7 @@ The original part of a **Track** that leads directly into its **Drop**.
 _Avoid_: Pre-drop
 
 **Drop**:
-A moment in a **Track** that is meant to coincide with the lift, where a **Drop Section** begins. A **Track** has one or more, each with its own **Build-up** and **Drop Section**, and a **Rest Loop** that it may share.
+A moment in a **Track** that is meant to coincide with the lift, where a **Drop Section** begins. A **Track** has one or more, each with its own **Build-up** and **Drop Section**, and a **Rest Loop** that it may share. In EDM it is where the bass comes back. In Pop, Rock and HipHop it is the start of a chorus.
 
 **Drop Section**:
 The part of a **Track** that starts at the **Drop** and repeats until **Start Rest**.

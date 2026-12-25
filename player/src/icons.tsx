@@ -21,6 +21,11 @@ export const ChevronDown = (p: { class?: string }) => (
     <path d="m6 9 6 6 6-6" />
   </I>
 )
+export const ChevronLeft = (p: { class?: string }) => (
+  <I class={p.class}>
+    <path d="m15 18-6-6 6-6" />
+  </I>
+)
 export const Search = (p: { class?: string }) => (
   <I class={p.class}>
     <path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" />

@@ -57,9 +57,23 @@ and the track collection with waveform previews below. See the
 - **Beatgrid:** detects the BPM, first beat and **Tempo Changes** as suggestions. The user can nudge
   the first beat, type a BPM, or double or halve it. Mash-ups can have any number
   of **Tempo Changes**, each at the start of a bar.
+- **Playlists:** as in Rekordbox. The user names them, drags **Tracks** in and puts them in order.
+  They are exported to the **Player**.
+- **Genre:** each **Track** is EDM, Pop, Rock or HipHop. Import takes it from the name of the folder
+  the file is in, then from the file's tag, and otherwise uses EDM. It decides how the app looks for the parts:
+
+  | Genre | Beatgrid | **Drop** |
+  | --- | --- | --- |
+  | EDM | Steady, with **Tempo Changes** for mash-ups | Where the bass comes back |
+  | Pop | One tempo for the whole song | Each chorus |
+  | HipHop | One tempo, never above 130 BPM | Each chorus, with a short **Build-up** |
+  | Rock | Follows the band, with many small **Tempo Changes** | Each chorus |
+
+  A chorus is found as music that comes back, is among the loudest in the song, and starts with a change.
+  This is a first draft for Pop, Rock and HipHop, made with eleven songs and still to be judged by ear.
 - **Marking:** the user marks one or more **Drops**, each with a **Rest Loop**,
-  **Build-up** and **Drop Section**, on a large waveform. The app suggests them from where the bass
-  comes back, and exports a track once the user has checked them. Markers snap to bars, and loops are
+  **Build-up** and **Drop Section**, on a large waveform. The app suggests them according
+  to the **Genre**, and exports a track once the user has checked them. Markers snap to bars, and loops are
   whole **Phrases**.
 - **Intro and outro:** the app finds where the first **Verse** starts and where the **Outro**
   does, once for each **Track**. The user can move them.
@@ -112,7 +126,7 @@ One main button offers a single action at a time:
 ### Screen
 
 The user experience follows SoundCloud, without its social features: a searchable
-track list with artwork, title, artist, BPM and length, a floating mini-player,
+track list with artwork, title, artist, BPM and length, the user's **Playlists** above it, a floating mini-player,
 and a now-playing view with large artwork and a scrolling waveform that shows the
 marked parts. During a **Lead-in** or set, the whole screen changes color so the
 state and countdown can be read from a distance.
@@ -165,8 +179,8 @@ cannot disturb a lift.
   The beatgrid is a list of tempos, and parts are counted in bars from its first
   beat. It may still change.
 - The **Preparation App** decodes with macOS's own `afconvert`, plays with `cpal`,
-  and detects the **Beatgrid** and the parts with its own code in `prep/src/analyse.rs` and
-  `prep/src/parts.rs`.
+  and detects the **Beatgrid** and the parts with its own code in `prep/src/analyse.rs`,
+  `follow.rs`, `parts.rs` and `chorus.rs`.
 - Both apps work out the **Lead-in** themselves, and are tested against the same
   cases in `shared/lead-in.json`.
 - Keeping marker positions aligned between the Mac and Safari, since MP3 decoders

@@ -1,14 +1,17 @@
-//! Suggests a track's drops from how loud each bar is. The user listens and corrects them.
+//! Suggests a track's parts in the way that suits its genre. The user listens and corrects them.
 //!
-//! At a drop the bass comes back, after some bars without much of it. The build-up starts where the
+//! For EDM, that is from how loud each bar is. At a drop the bass comes back, after some bars without much of it. The build-up starts where the
 //! sound changes the most before that, and the rest loop is what plays right before the build-up.
 //! The intro ends at the biggest change among the first bars, which is where the song itself starts.
 //! The outro starts where the music after the last drop gets thinner.
+//!
+//! Pop, Rock and HipHop have choruses instead. See `chorus`.
 use crate::{
     analyse::{Loudness, mono},
+    chorus,
     decode::Audio,
     grid::{BARS_PER_PHRASE, Bars, Grid},
-    track::{Drop, Ends},
+    track::{Drop, Ends, Genre},
 };
 
 /// How loud the low, middle and high sounds are in a bar, where 1 is a loud bar of this track.
@@ -25,6 +28,8 @@ const BUILDS: [(usize, f64); 6] = [(8, 1.), (16, 0.75), (12, 0.6), (4, 0.6), (6,
 
 /// The first verse starts at least this long before the build-up, in bars.
 const VERSE: usize = 8;
+/// How much of a chorus is repeated, in bars.
+const CHORUS: usize = 8;
 /// An outro is never shorter than this, in bars.
 const OUTRO: usize = 8;
 
@@ -34,9 +39,37 @@ pub struct Found {
     pub ends: Ends,
 }
 
-pub fn suggest(audio: &Audio, grid: &Grid) -> Found {
-    let (bars, changes) = measure(audio, grid);
-    let mut drops = from_bars(&bars, &changes);
+/// How the parts of a genre's tracks are found.
+#[derive(Clone, Copy)]
+enum Algorithm {
+    /// Drops where the bass comes back.
+    Drops,
+    /// Choruses, and the lengths of what leads to them, with the usual ones first in line.
+    Choruses(&'static [(usize, f64)]),
+}
+
+fn algorithm(genre: Genre) -> Algorithm {
+    match genre {
+        Genre::Edm => Algorithm::Drops,
+        Genre::Pop => Algorithm::Choruses(&[(8, 1.), (4, 0.8)]),
+        // Rock goes from riff to chorus in a few bars, and rap has a short hook-up at most.
+        Genre::Rock => Algorithm::Choruses(&[(8, 1.), (4, 1.)]),
+        Genre::HipHop => Algorithm::Choruses(&[(4, 1.), (8, 0.9)]),
+    }
+}
+
+/// Finds the parts of a track in the way that suits its genre.
+pub fn suggest(genre: Genre, audio: &Audio, grid: &Grid) -> Found {
+    let mono = mono(audio);
+    let (bars, changes) = measure(&mono, audio.seconds(), grid);
+    let (mut drops, changes) = match algorithm(genre) {
+        Algorithm::Drops => (from_bars(&bars, &changes), changes),
+        // A band's tempo changes all the time, so here that does not get in the way of a loop.
+        Algorithm::Choruses(builds) => {
+            let choruses = chorus::find(&mono, grid, bars.len());
+            (from_choruses(&bars, &choruses, builds), Vec::new())
+        }
+    };
     let ends = ends_of(&bars, &drops, false);
     leave_intro(&bars, &changes, &mut drops, ends.intro);
     Found { drops, ends }
@@ -44,13 +77,13 @@ pub fn suggest(audio: &Audio, grid: &Grid) -> Found {
 
 /// Finds the intro and outro of a track whose drops are already placed.
 pub fn ends(audio: &Audio, grid: &Grid, drops: &[Drop]) -> Ends {
-    ends_of(&measure(audio, grid).0, drops, true)
+    ends_of(&measure(&mono(audio), audio.seconds(), grid).0, drops, true)
 }
 
 /// How loud every bar is, and the bars where the tempo changes.
-fn measure(audio: &Audio, grid: &Grid) -> (Vec<Bar>, Vec<usize>) {
-    let loud = Loudness::new(&mono(audio));
-    let count = (grid.bar_of(audio.seconds()) + 1e-6).floor().max(0.) as i32;
+fn measure(mono: &[f32], seconds: f64, grid: &Grid) -> (Vec<Bar>, Vec<usize>) {
+    let loud = Loudness::new(mono);
+    let count = (grid.bar_of(seconds) + 1e-6).floor().max(0.) as i32;
     let mut bars: Vec<Bar> =
         (0..count).map(|b| loud.between(grid.bar(b), grid.bar(b + 1))).collect();
     for band in 0..3 {
@@ -139,7 +172,9 @@ fn from_bars(bars: &[Bar], changes: &[usize]) -> Vec<Drop> {
     for (i, &drop) in found.iter().enumerate() {
         let next = found.get(i + 1).copied().unwrap_or(bars.len());
         let before = drops.last().and_then(|d| d.rest);
-        let Some(build) = build_up(bars, drop, free, changes, before.is_some()) else { continue };
+        let Some(build) = build_up(bars, drop, free, changes, before.is_some(), &BUILDS) else {
+            continue;
+        };
         // With no room for its own, a drop shares the rest loop of the one before it.
         let Some(rest) = rest_loop(bars, build, free, changes).or(before) else { continue };
         let section = section(bars, drop, next, changes);
@@ -148,6 +183,26 @@ fn from_bars(bars: &[Bar], changes: &[usize]) -> Vec<Drop> {
             rest: Some(rest),
             build: Some(build as i32),
             section: Some((drop as i32, section as i32)),
+        });
+    }
+    drops
+}
+
+/// The lift is where a chorus starts. What leads to it is the build-up, and the verse the rest loop.
+fn from_choruses(bars: &[Bar], choruses: &[usize], builds: &[(usize, f64)]) -> Vec<Drop> {
+    let mut drops: Vec<Drop> = Vec::new();
+    let mut free = 0;
+    for &at in choruses {
+        let end = at + CHORUS;
+        let before = drops.last().and_then(|d| d.rest);
+        let build = build_up(bars, at, free, &[], before.is_some(), builds);
+        let Some(build) = build.filter(|_| end <= bars.len()) else { continue };
+        let Some(rest) = rest_loop(bars, build, free, &[]).or(before) else { continue };
+        free = end;
+        drops.push(Drop {
+            rest: Some(rest),
+            build: Some(build as i32),
+            section: Some((at as i32, end as i32)),
         });
     }
     drops
@@ -216,8 +271,9 @@ fn build_up(
     free: usize,
     changes: &[usize],
     share: bool,
+    builds: &[(usize, f64)],
 ) -> Option<usize> {
-    BUILDS
+    builds
         .iter()
         .filter_map(|(length, likely)| Some((drop.checked_sub(*length)?, *likely)))
         .filter(|(at, _)| *at >= free)
@@ -295,6 +351,20 @@ mod tests {
             section: Some(section),
         };
         assert_eq!(drops, [drop((8, 24), 24, (32, 48)), drop((48, 64), 64, (72, 88))]);
+    }
+
+    #[test]
+    fn leads_every_chorus_in_from_its_verse() {
+        let (verse, chorus) = ((16, 0.5, 0.5, 0.4), (8, 0.9, 0.9, 0.9));
+        let bars = song(&[(4, 0.1, 0.3, 0.3), verse, chorus, verse, chorus, chorus]);
+        let drops = from_choruses(&bars, &[20, 44, 52, 60], &[(8, 1.), (4, 0.8)]);
+        // One right after another has no room for a build-up, and the last would end after the song.
+        assert_eq!(drops.len(), 2);
+        for (drop, at) in drops.iter().zip([20, 44]) {
+            assert_eq!(drop.section, Some((at, at + 8)));
+            let (rest, build) = (drop.rest.unwrap(), drop.build.unwrap());
+            assert!(rest.1 <= build && [4, 8].contains(&(at - build)), "{drop:?}");
+        }
     }
 
     #[test]

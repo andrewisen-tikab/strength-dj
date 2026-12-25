@@ -7,6 +7,11 @@ const raw: unknown = await Bun.file("public/library.json").json()
 const library = Library.parse(raw)
 const [first] = library.tracks
 const withTrack = (change: object) => ({ version: 2, tracks: [{ ...first, ...change }] })
+const legs = { id: 0, name: "Legs", tracks: [first.id] }
+const withPlaylist = (change: object) => ({
+  ...withTrack({}),
+  playlists: [{ ...legs, ...change }],
+})
 const drop = first.drops[0]
 const withDrop = (change: object) => withTrack({ drops: [{ ...drop, ...change }] })
 const tempo = { bar: 0, at: 0, bpm: 120 }
@@ -14,6 +19,13 @@ const tempo = { bar: 0, at: 0, bpm: 120 }
 describe("Library", () => {
   test("accepts the bundled library", () => {
     expect(library.tracks).toHaveLength(10)
+  })
+
+  test("has playlists and genres, or does without", () => {
+    expect(Library.parse(withPlaylist({})).playlists).toEqual([legs])
+    const old = Library.parse(withTrack({ genre: undefined }))
+    expect(old.playlists).toEqual([])
+    expect(old.tracks[0].genre).toBe("edm")
   })
 
   test.each([
@@ -36,6 +48,10 @@ describe("Library", () => {
     ["a grid that starts late", withTrack({ grid: [{ ...tempo, bar: 4 }] })],
     // Eight bars of 2 seconds each end at 16.
     ["a tempo change off the bar", withTrack({ grid: [tempo, { bar: 8, at: 19, bpm: 100 }] })],
+    ["an unknown genre", withTrack({ genre: "jazz" })],
+    ["a playlist with a track that is gone", withPlaylist({ tracks: [first.id, 999] })],
+    ["a playlist with a track twice", withPlaylist({ tracks: [first.id, first.id] })],
+    ["a playlist without a name", withPlaylist({ name: " " })],
     ["an unknown kind of audio", withTrack({ audio: { kind: "stream" } })],
   ])("rejects %s", (_, value) => {
     expect(Library.safeParse(value).success).toBe(false)

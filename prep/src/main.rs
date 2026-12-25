@@ -2,14 +2,17 @@
 mod analyse;
 mod app;
 mod audio;
+mod chorus;
 mod decode;
 mod export;
+mod follow;
 mod grid;
 mod parts;
 mod store;
 mod track;
 mod wave;
 
+use decode::read_tags;
 use gpui_kit::{
     component::{
         TitleBar,
@@ -18,6 +21,7 @@ use gpui_kit::{
     *,
 };
 use std::path::PathBuf;
+use track::Genre;
 
 fn main() {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
@@ -79,7 +83,10 @@ fn main() {
 fn print_grids(files: &[PathBuf]) {
     for path in files {
         let grid = match decode::decode(path) {
-            Ok(audio) => analyse::analyse(&audio).grid,
+            Ok(audio) => {
+                let genre = read_tags(path).genre;
+                analyse::detect(&analyse::mono(&audio), Genre::of(path, genre.as_deref()))
+            }
             Err(error) => {
                 eprintln!("{}: {error:#}", path.display());
                 continue;
@@ -107,7 +114,7 @@ fn print_parts(ids: &[PathBuf]) {
             all.join(" | ")
         };
         let ends = |e: track::Ends| format!("{:?} {:?}", e.intro, e.outro).replace("Some", "");
-        let found = parts::suggest(&audio, &track.grid);
+        let found = parts::suggest(track.genre, &audio, &track.grid);
         println!(
             "{} {}\n  saved      {} ends {}\n  suggested  {} ends {}",
             track.id,
@@ -133,9 +140,13 @@ fn add(paths: &[PathBuf]) -> anyhow::Result<()> {
     for file in files {
         let mut found = Vec::new();
         if file.extension().is_some_and(|e| e == "json") {
-            for track in &store::read_player_library(&file)?.tracks {
-                found.push(store.adopt(id + found.len() as u32, &file, track)?);
+            let library = store::read_player_library(&file)?;
+            let mut ids = std::collections::HashMap::new();
+            for (track, id) in library.tracks.iter().zip(id..) {
+                found.push(store.adopt(id, &file, track)?);
+                ids.insert(track.id, id);
             }
+            saved.adopt_playlists(&library.playlists, &ids);
         } else if saved.tracks.iter().all(|t| t.path != file) {
             found.push(store.import(id, &file)?);
         }

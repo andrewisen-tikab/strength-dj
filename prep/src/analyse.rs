@@ -1,7 +1,9 @@
 //! Works out a track's waveform and beatgrid. The grid is a suggestion for the user to check.
 use crate::{
     decode::{Audio, RATE},
+    follow,
     grid::{Grid, Tempo},
+    track::Genre,
 };
 use std::f64::consts::TAU;
 
@@ -29,9 +31,20 @@ pub fn mono(audio: &Audio) -> Vec<f32> {
     audio.frames.iter().map(|[l, r]| (f32::from(*l) + f32::from(*r)) / 65536.).collect()
 }
 
-pub fn analyse(audio: &Audio) -> Analysis {
+pub fn analyse(audio: &Audio, genre: Genre) -> Analysis {
     let mono = mono(audio);
-    Analysis { wave: wave(&mono), grid: detect(&mono) }
+    Analysis { wave: wave(&mono), grid: detect(&mono, genre) }
+}
+
+/// The beatgrid alone, in the way that suits the genre.
+pub fn detect(mono: &[f32], genre: Genre) -> Option<Grid> {
+    match genre {
+        Genre::Edm => mixed(mono),
+        Genre::Pop => steady(mono, FASTEST),
+        // Rap is counted slowly. The hi-hats make it sound twice as fast.
+        Genre::HipHop => steady(mono, 130.),
+        Genre::Rock => live(mono),
+    }
 }
 
 /// A second-order filter, after the Audio EQ Cookbook.
@@ -69,7 +82,7 @@ impl Biquad {
 }
 
 /// Only what lies between two pitches.
-fn band(samples: &[f32], from: Option<f32>, to: Option<f32>) -> Vec<f32> {
+pub fn band(samples: &[f32], from: Option<f32>, to: Option<f32>) -> Vec<f32> {
     // Two in a row make a Butterworth filter of the fourth order.
     let pair = |hz: f32, high: bool| [0.541, 1.307].map(|q| Biquad::new(hz, q, high));
     let mut filters: Vec<Biquad> = from
@@ -140,7 +153,7 @@ const SHORTEST: f64 = 9.;
 /// A hit is heard a little before its peak, by the 8 ms it is measured over.
 const EARLY: f64 = 0.003;
 
-fn detect(mono: &[f32]) -> Option<Grid> {
+fn mixed(mono: &[f32]) -> Option<Grid> {
     let seconds = mono.len() as f64 / f64::from(RATE);
     if seconds < 15. {
         return None;
@@ -184,6 +197,49 @@ fn detect(mono: &[f32]) -> Option<Grid> {
         grid = grid.with_change(at, next.bpm);
     }
     Some(grid)
+}
+
+/// The tempo that most of the track runs at, and where it does.
+fn main_stretch(onsets: &[f32], seconds: f64) -> Option<Stretch> {
+    if seconds < 15. {
+        return None;
+    }
+    let all = stretches(onsets, seconds)?;
+    all.into_iter().max_by(|a, b| (a.to - a.from).total_cmp(&(b.to - b.from)))
+}
+
+/// For a song made to a click, which has one tempo from start to end. Slower than `fastest`.
+fn steady(mono: &[f32], fastest: f64) -> Option<Grid> {
+    let seconds = mono.len() as f64 / f64::from(RATE);
+    let main = main_stretch(&onsets(mono), seconds)?;
+    let rough = if main.bpm > fastest { main.bpm / 2. } else { main.bpm };
+    let hits = Hits::new(mono);
+    let bpm = hits.tempo(main.from, main.to, rough);
+    let beat = main.from + hits.phase(main.from, main.to, bpm).0 + EARLY;
+    // Counted from the start, where the file is cut right before a bar.
+    let beat = beat.rem_euclid(60. / bpm);
+    Some(Grid::steady(bpm, Loudness::new(mono).downbeat(beat, seconds, 60. / bpm)))
+}
+
+/// For a band without a click, whose tempo drifts all the time.
+fn live(mono: &[f32]) -> Option<Grid> {
+    let seconds = mono.len() as f64 / f64::from(RATE);
+    let onsets = onsets(mono);
+    let main = main_stretch(&onsets, seconds)?;
+    let mut beats = follow::beats(&onsets, FRAMES, main.bpm);
+    // The onsets are smoothed, so the hits themselves say how far off the beats are.
+    let hits = Hits::new(mono);
+    let near: Vec<(f64, f64)> = beats
+        .iter()
+        .flat_map(|b| hits.within(b - 0.04, b + 0.04).iter().map(move |(t, w)| (t - b, *w)))
+        .collect();
+    let whole: f64 = near.iter().map(|n| n.1).sum();
+    let off = near.iter().map(|(t, w)| t * w).sum::<f64>() / whole.max(1e-9);
+    beats.iter_mut().for_each(|b| *b += off);
+    beats.retain(|b| *b >= 0.);
+    let first = Loudness::new(mono).first_of_bar(&beats);
+    let bars: Vec<f64> = beats.into_iter().skip(first).step_by(4).collect();
+    follow::grid(&bars)
 }
 
 /// How sharply the sound grows at each moment, over four ranges of pitch.
@@ -441,7 +497,7 @@ impl Hits {
     }
 }
 
-fn running_power(samples: &[f32]) -> Vec<f64> {
+pub fn running_power(samples: &[f32]) -> Vec<f64> {
     let mut sum = 0.;
     let mut all = Vec::with_capacity(samples.len() + 1);
     all.push(0.);
@@ -496,6 +552,30 @@ impl Loudness {
         let total = |i: usize| changes[i] + 0.5 * opens[i] + cut(i);
         let best = (0..8).max_by(|a, b| total(*a).total_cmp(&total(*b))).unwrap_or(0);
         beat + best as f64 * beat_sec / 2.
+    }
+
+    /// Which of the first four beats starts a bar, when the beats are not evenly apart.
+    fn first_of_bar(&self, beats: &[f64]) -> usize {
+        let change: Vec<f64> = (0..beats.len())
+            .map(|i| {
+                let Some((from, to)) = i.checked_sub(4).zip(beats.get(i + 4)) else { return 0. };
+                [&self.low, &self.middle, &self.high]
+                    .iter()
+                    .map(|p| {
+                        let level = |a: f64, z: f64| (Self::level(p, a, z).powi(2) + 1e-5).ln();
+                        (level(beats[i], *to) - level(beats[from], beats[i])).abs()
+                    })
+                    .sum()
+            })
+            .collect();
+        let mut sums = [0.; 4];
+        for (i, change_here) in change.iter().enumerate() {
+            let around = &change[i.saturating_sub(3)..(i + 4).min(change.len())];
+            if around.iter().all(|c| c <= change_here) {
+                sums[i % 4] += change_here;
+            }
+        }
+        (0..4).max_by(|a, b| sums[*a].total_cmp(&sums[*b])).unwrap_or(0)
     }
 
     /// Instruments come and go at the start of a bar. For each half beat of the bar, how much the
@@ -578,9 +658,12 @@ mod tests {
         for bpm in [93., 128., 160.] {
             let mut audio = vec![0.; (0.3 * f64::from(RATE)) as usize];
             beats(&mut audio, bpm, 32);
-            let grid = detect(&audio).unwrap();
+            let grid = mixed(&audio).unwrap();
             assert_eq!(grid.tempos().len(), 1, "{grid:?}");
             assert_eq!(grid.tempos()[0].bpm, bpm);
+            assert_eq!(steady(&audio, FASTEST).unwrap(), grid);
+            let slow = steady(&audio, 130.).unwrap().tempos()[0].bpm;
+            assert_eq!(slow, if bpm > 130. { bpm / 2. } else { bpm });
             let bar = grid.bar_of(0.3);
             assert!((bar - bar.round()).abs() < 0.01, "{bpm}: bar {bar}");
         }
@@ -592,7 +675,7 @@ mod tests {
         beats(&mut audio, 128., 24);
         beats(&mut audio, 96., 16);
         beats(&mut audio, 128., 24);
-        let grid = detect(&audio).unwrap();
+        let grid = mixed(&audio).unwrap();
         let tempos = grid.tempos();
         assert_eq!(tempos.iter().map(|t| t.bpm).collect::<Vec<_>>(), [128., 96., 128.]);
         assert_eq!(tempos[1].bar, 24);
@@ -602,6 +685,8 @@ mod tests {
 
     #[test]
     fn says_nothing_about_silence_or_short_sounds() {
-        assert!(detect(&vec![0.; RATE as usize * 5]).is_none());
+        for genre in Genre::ALL {
+            assert!(detect(&vec![0.; RATE as usize * 5], genre).is_none());
+        }
     }
 }

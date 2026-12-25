@@ -73,6 +73,7 @@ pub struct Tags {
     pub title: Option<String>,
     pub artist: Option<String>,
     pub bpm: Option<f64>,
+    pub genre: Option<String>,
     pub cover: Option<Vec<u8>>,
 }
 
@@ -89,6 +90,7 @@ pub fn read_tags(path: &Path) -> Tags {
             .iter()
             .find_map(|k| tag.get_string(k)?.trim().parse::<f64>().ok())
             .filter(|b| (40. ..=250.).contains(b)),
+        genre: filled(tag.genre().map(Into::into)),
         cover: front.or(pictures.first()).map(|p| p.data().to_vec()),
     }
 }

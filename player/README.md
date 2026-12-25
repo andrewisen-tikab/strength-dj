@@ -33,7 +33,7 @@ last one. If the tempo changes, as in many mash-ups, give the first beat of each
 bun run add-track mashup.mp3 --bpm 128 --tempo 1:49.3=93 --tempo 3:35.2=128 --rest 0:15 --build 0:30 --drop 0:45.1
 ```
 
-If the file has no artwork, add a picture with `--cover art.jpg`.
+`--genre pop` sets the genre, which is `edm` otherwise. If the file has no artwork, add a picture with `--cover art.jpg`.
 
 Tracks go in `music/`, which git ignores. Once it has any, the Player shows those instead of the
 invented ones.
@@ -61,3 +61,4 @@ no password, so anyone with the address can play and download the tracks.
 ## Format
 
 `public/library.json` lists the invented tracks, and `music/library.json` yours. The format is defined in `src/schema.ts`.
+Playlists come from the Mac app. `add-track` keeps the ones that are there.

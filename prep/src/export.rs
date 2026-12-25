@@ -1,8 +1,8 @@
 //! Writes the folder the user uploads: the Player, `library.json`, covers and copies of the MP3s.
 use crate::{
     grid::{Bars, Tempo},
-    store::{Store, write_whole},
-    track::{Part, Track},
+    store::{Playlist, Store, write_whole},
+    track::{Genre, Part, Track},
 };
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
@@ -19,12 +19,14 @@ const MARK: &str = ".strength-dj-export";
 struct Library<'a> {
     version: u32,
     tracks: Vec<Entry<'a>>,
+    playlists: Vec<Playlist>,
 }
 #[derive(Serialize)]
 struct Entry<'a> {
     id: u32,
     title: &'a str,
     artist: &'a str,
+    genre: Genre,
     grid: &'a [Tempo],
     duration: f64,
     drops: Vec<Parts>,
@@ -89,10 +91,11 @@ pub fn check_folder(to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Exports the tracks that are ready. `progress` is told how many are done.
+/// Exports the tracks that are ready, and the playlists with any of them. `progress` is told how many are done.
 pub fn export(
     store: &Store,
     tracks: &[Track],
+    playlists: &[Playlist],
     player: &Path,
     to: &Path,
     progress: impl Fn(usize),
@@ -135,6 +138,7 @@ pub fn export(
             id: track.id,
             title: &track.title,
             artist: &track.artist,
+            genre: track.genre,
             grid: track.grid.tempos(),
             duration: track.duration,
             drops: drops.collect(),
@@ -152,7 +156,11 @@ pub fn export(
 
     // The page itself goes last, so that it never points at tracks that are not there yet.
     copy_player(player, to)?;
-    let library = serde_json::to_vec(&Library { version: 2, tracks: entries })?;
+    let exported: HashSet<u32> = entries.iter().map(|e| e.id).collect();
+    let mut playlists = playlists.to_vec();
+    playlists.iter_mut().for_each(|p| p.tracks.retain(|t| exported.contains(t)));
+    playlists.retain(|p| !p.tracks.is_empty());
+    let library = serde_json::to_vec(&Library { version: 2, tracks: entries, playlists })?;
     write_whole(&to.join("library.json"), &library)?;
     remove_leftovers(to, &names)?;
     progress(count);
@@ -236,16 +244,21 @@ mod tests {
     fn writes_ready_tracks_and_clears_out_old_ones() {
         let (dir, store, player, mut tracks) = setup();
         let to = dir.path().join("out");
-        assert_eq!(export(&store, &tracks, &player, &to, |_| ()).unwrap(), 3);
+        let list = |id, tracks| Playlist { id, name: "Legs".into(), tracks };
+        let lists = [list(0, vec![2, 0]), list(1, vec![2])];
+        assert_eq!(export(&store, &tracks, &lists, &player, &to, |_| ()).unwrap(), 3);
         for file in ["index.html", "assets/a.js", "audio/asa-song.mp3", "covers/s/asa-song-3.jpg"] {
             assert!(to.join(file).exists(), "{file}");
         }
         tracks[2].drops.clear();
-        assert_eq!(export(&store, &tracks, &player, &to, |_| ()).unwrap(), 2);
+        assert_eq!(export(&store, &tracks, &lists, &player, &to, |_| ()).unwrap(), 2);
         assert!(!to.join("audio/asa-song-3.mp3").exists());
         let library: serde_json::Value =
             serde_json::from_slice(&fs::read(to.join("library.json")).unwrap()).unwrap();
         assert_eq!(library["version"], 2);
+        let left = serde_json::json!([{ "id": 0, "name": "Legs", "tracks": [0] }]);
+        assert_eq!(library["playlists"], left);
+        assert_eq!(library["tracks"][0]["genre"], "edm");
         assert_eq!(library["tracks"][1]["intro"], serde_json::json!([0, 8]));
         assert_eq!(library["tracks"][1]["outro"], serde_json::json!([80, 128]));
         assert_eq!(library["tracks"][1]["drops"][0]["build"], serde_json::json!([40, 48]));
@@ -255,9 +268,10 @@ mod tests {
     fn leaves_other_folders_alone() {
         let (dir, store, player, tracks) = setup();
         let to = dir.path().join("photos");
+        let lists = [];
         fs::create_dir(&to).unwrap();
         fs::write(to.join("me.jpg"), "photo").unwrap();
-        assert!(export(&store, &tracks, &player, &to, |_| ()).is_err());
+        assert!(export(&store, &tracks, &lists, &player, &to, |_| ()).is_err());
         assert_eq!(fs::read_dir(&to).unwrap().count(), 1);
     }
 }
