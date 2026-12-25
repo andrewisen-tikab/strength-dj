@@ -29,6 +29,10 @@ tempfile = "3"
 name = "app"
 required-features = ["driver"]
 
+[[test]]
+name = "random"
+required-features = ["driver"]
+
 # Decoding and analysis are far too slow without optimisation.
 [profile.dev]
 opt-level = 1

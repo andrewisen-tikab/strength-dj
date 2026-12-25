@@ -160,21 +160,23 @@ fn add(paths: &[PathBuf]) -> anyhow::Result<()> {
     let mut id = saved.tracks.iter().map(|t| t.id + 1).max().unwrap_or(0);
     for file in files {
         let mut found = Vec::new();
+        let mut playlists = Vec::new();
+        let mut ids = std::collections::HashMap::new();
         if file.extension().is_some_and(|e| e == "json") {
             let library = store::read_player_library(&file)?;
-            let mut ids = std::collections::HashMap::new();
             for (track, id) in library.tracks.iter().zip(id..) {
                 found.push(store.adopt(id, &file, track)?);
                 ids.insert(track.id, id);
             }
-            saved.adopt_playlists(&library.playlists, &ids);
+            playlists = library.playlists;
         } else if saved.tracks.iter().all(|t| t.path != file) {
             found.push(store.import(id, &file)?);
         }
-        for track in found {
+        id += found.len() as u32;
+        let known = saved.tracks.len();
+        saved.take_back(&store, found, &playlists, ids);
+        for track in &saved.tracks[known..] {
             println!("{}\t{} BPM\t{}", track.title, track.grid.text(), track.status().text());
-            id += 1;
-            saved.tracks.push(track);
         }
         store.save(&saved)?;
     }

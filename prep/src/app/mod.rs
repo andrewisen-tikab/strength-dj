@@ -1218,8 +1218,10 @@ impl Prep {
             let tracks = work.await;
             let _ = this.update_in(cx, |this, window, cx| match tracks {
                 Ok((tracks, count, playlists, ids)) => {
-                    let text = format!("Added {} from the Player", plural(tracks.len(), "track"));
                     let lost = count - tracks.len();
+                    let new: Vec<u32> = tracks.iter().map(|t| t.id).collect();
+                    let added = this.saved.take_back(&this.store, tracks, &playlists, ids);
+                    let text = format!("Added {} from the Player", plural(added, "track"));
                     let note = if lost == 0 {
                         Notification::success(text)
                     } else {
@@ -1227,12 +1229,11 @@ impl Prep {
                         Notification::warning(format!("{text}. {lost} could not be read."))
                     };
                     window.push_notification(note, cx);
-                    for track in tracks {
-                        let id = track.id;
-                        this.saved.tracks.push(track);
-                        this.make_preview(id);
+                    for id in new {
+                        if this.track(id).is_some() {
+                            this.make_preview(id);
+                        }
                     }
-                    this.saved.adopt_playlists(&playlists, &ids);
                     this.save_soon(cx);
                     this.sync_rows(cx);
                 }

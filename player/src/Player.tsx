@@ -25,7 +25,7 @@ import { Spinner } from "~/components/ui/spinner"
 import { cn } from "~/lib/utils"
 
 import { against, BANDS, levelsAt } from "./bands"
-import { Engine, type Mode } from "./engine"
+import type { Mode } from "./engine"
 import { dealer, type Flare, FLARES, LETTERS, power, suited, SWAPS, WORD } from "./flares"
 import {
   ChevronDown,
@@ -44,10 +44,10 @@ import {
 import { barAt, beats, FLARE_BARS, flareAt, lasts, tempoText } from "./lead-in"
 import mark from "./logo/mark.png"
 import { arrive, calm, face, iris, reorder, turn, watchExits } from "./motion"
-import { Picks } from "./picks"
 import { allAudio, audioQuery, downloaded } from "./queries"
 import { LEAD_IN, LeadInTarget, type Library, type Playlist, SortOrder, type Track } from "./schema"
 import { search } from "./search"
+import { type Action, Session } from "./session"
 import { load, save } from "./storage"
 import { onSwipe, type Swipe } from "./swipe"
 import { outdated } from "./update"
@@ -204,6 +204,17 @@ const Levels = (p: { class: string; bar: string }) => (
   </span>
 )
 
+/** What the main button says, and how it looks. */
+const ACTION = {
+  play: { label: "Play", variant: "default" },
+  startSet: { label: "Start set", variant: "default" },
+  cancel: { label: "Cancel", variant: "secondary" },
+  startRest: { label: "Start rest", variant: "default" },
+  resume: { label: "Resume", variant: "default" },
+  tryAgain: { label: "Try again", variant: "default" },
+  giveUp: { label: "Cancel", variant: "secondary" },
+} as const satisfies Record<Action, object>
+
 const amount = (n: number) => `${n} ${n === 1 ? "track" : "tracks"}`
 
 /** The covers of the first four tracks, or of one if there are fewer. */
@@ -259,6 +270,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   /** What plays on the way to the rest loop, in a track that has just started. */
   const [before, setBefore] = createSignal<"Intro" | "Verse" | undefined>(undefined)
   const [playing, setPlaying] = createSignal(false)
+  const [action, setAction] = createSignal<Action>("play")
   const [span, setSpan] = createSignal<readonly [number, number]>([0, 1])
   const wideQuery = matchMedia("(min-width: 56rem) and (min-height: 32rem)"),
     shortQuery = matchMedia("(orientation: landscape) and (max-height: 32rem)")
@@ -299,8 +311,26 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
     face(by)
     setSide(by)
   }
-  const engine = new Engine(
+  const session = new Session(
     tracks[0],
+    {
+      download: async (t) => {
+        await client.cancelQueries(allAudio)
+        return client.query(audioQuery(t))
+      },
+      drop: () => void client.cancelQueries(allAudio),
+      ready: (t) => client.getQueryData(audioQuery(t).queryKey) !== undefined,
+      coming: () => {
+        filled = 0
+      },
+      shown: (t, began) => {
+        // Time for the bars to fill, and for the eye to have seen them.
+        downloaded.set(t.id, 1)
+        return new Promise((done) =>
+          setTimeout(done, Math.max(300, began + 600 - performance.now())),
+        )
+      },
+    },
     () => {
       if (engine.mode === "lead") {
         setSpan([engine.dropFrom, engine.dropAt])
@@ -308,15 +338,20 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       }
       if (engine.mode === "drop")
         setSpan([engine.dropAt, engine.dropAt + lasts(engine.track, engine.drop.section)])
-      aim(engine.track)
+      aim(session.waiting ?? engine.track)
       setMode(engine.mode)
       setTrack(engine.track)
       setChosen(engine.chosen)
-      setPlaying(engine.mode !== "paused")
+      setPlaying(session.playing)
+      setAction(session.action)
+      setNext(picks.next)
+      setPending(picks.pending)
+      setLoading(picks.loading)
+      setFailed(picks.failed)
     },
-    () => resume(),
   )
-  if (import.meta.env.DEV) Object.assign(window, { engine })
+  const { engine, picks } = session
+  if (import.meta.env.DEV) Object.assign(window, { engine, session })
 
   /** Whether the page can be opened anew: never while something plays or downloads. */
   const free = () => !document.hidden && !playing() && !loading() && !pending()
@@ -428,42 +463,6 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
   const idle = () => !playing() && mode() !== "paused"
   /** The track on the screen is on its way. */
   const opening = () => waiting() !== undefined && failed() !== waiting()
-  const picks = new Picks<AudioBuffer>(
-    {
-      download: async (t) => {
-        await client.cancelQueries(allAudio)
-        return client.query(audioQuery(t))
-      },
-      drop: () => void client.cancelQueries(allAudio),
-      ready: (t) => client.getQueryData(audioQuery(t).queryKey) !== undefined,
-      // The engine knows at once that a set is over. The signals say so a moment later.
-      lifting: () => engine.mode === "lead" || engine.mode === "drop",
-      coming: (t) => {
-        filled = 0
-        aim(t)
-      },
-      shown: (t, began) => {
-        // Time for the bars to fill, and for the eye to have seen them.
-        downloaded.set(t.id, 1)
-        return new Promise((done) =>
-          setTimeout(done, Math.max(300, began + 600 - performance.now())),
-        )
-      },
-      play: (t, audio) => engine.play(t, audio),
-    },
-    () => {
-      setNext(picks.next)
-      setPending(picks.pending)
-      setLoading(picks.loading)
-      setFailed(picks.failed)
-    },
-  )
-  /** Lets go of the track that was about to play. */
-  const forget = () => {
-    if (!pending()) return
-    aim(track())
-    picks.forget()
-  }
   const close = () => {
     setCaught(true)
     setOpen(false)
@@ -508,7 +507,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       },
       end: (reach) => {
         // A set may have started under the finger.
-        if (t && !live() && reach * -by > width * 0.35) start(t, false)
+        if (t && !live() && reach * -by > width * 0.35) session.pick(t)
         flush()
         delete root.dataset.drag
         root.style.setProperty("--aside", "0px")
@@ -535,74 +534,14 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       },
     }
   }
-  const start = (t: Track, show: boolean) => {
-    engine.unlock()
-    void picks.start(t)
-    if (show) setOpen(true)
-  }
-  /** A pause ends a set, so a track that was picked in it plays now. */
-  const resume = () => picks.leave(() => engine.resume())
   const pick = (t: Track) => {
-    if (live()) {
-      if (t === track()) picks.unqueue()
-      else void picks.queue(t)
-      return
-    }
-    if (t === pending() && opening()) {
-      setOpen(true)
-      return
-    }
-    if (t === track() && playing()) {
-      forget()
-      setOpen(true)
-      return
-    }
-    start(t, true)
+    if (session.pick(t)) setOpen(true)
   }
-  const toggle = () => {
-    if (idle()) start(track(), false)
-    else if (mode() === "paused") resume()
-    else engine.pause()
+  const press = () => {
+    const gaveUp = session.action === "giveUp"
+    session.act(target())
+    if (gaveUp && !wide()) close()
   }
-  const action = createMemo(() => {
-    const coming = waiting()
-    if (coming)
-      return failed() === coming
-        ? {
-            label: "Try again",
-            variant: "default" as const,
-            run: () => start(coming, false),
-          }
-        : {
-            label: "Cancel",
-            variant: "secondary" as const,
-            run: () => {
-              forget()
-              if (!wide()) close()
-            },
-          }
-    if (idle())
-      return { label: "Play", variant: "default" as const, run: () => start(track(), false) }
-    switch (mode()) {
-      case "lead":
-        return {
-          label: "Cancel",
-          variant: "secondary" as const,
-          run: () => picks.leave(() => engine.cancel()),
-        }
-      case "drop":
-        return {
-          label: "Start rest",
-          variant: "default" as const,
-          run: () => picks.leave(() => engine.startRest()),
-        }
-      case "paused":
-        return { label: "Resume", variant: "default" as const, run: () => resume() }
-      case "rest":
-      case "free":
-        return { label: "Start set", variant: "default" as const, run: () => engine.lead(target()) }
-    }
-  })
   const state = () =>
     waiting()
       ? opening()
@@ -695,7 +634,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
       type="button"
       aria-label={playing() ? "Pause" : "Play"}
       disabled={opening()}
-      onClick={toggle}
+      onClick={() => session.toggle()}
       class={cn(
         "relative grid shrink-0 place-items-center rounded-full outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white",
         p.class,
@@ -809,7 +748,7 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
                   }
                 >
                   <span class="swap font-bold text-white" data-out="swap">
-                    Plays after this set
+                    {live() ? "Plays after this set" : "Plays next"}
                   </span>
                 </Show>
               </span>
@@ -1440,15 +1379,15 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         <PlayCircle class="size-16" />
       </div>
       <Button
-        variant={action().variant}
+        variant={ACTION[action()].variant}
         size="action"
         class={cn(
           "relative overflow-hidden [--press:.97]",
           short() ? "w-full flex-none" : "flex-1 wide:w-[min(20rem,45%)] wide:flex-none",
         )}
-        onClick={() => action().run()}
+        onClick={press}
       >
-        <For each={[action().label]}>
+        <For each={[ACTION[action()].label]}>
           {(label) => (
             <span data-out="swap" class="swap flex items-center gap-[inherit]">
               {label}
@@ -1514,15 +1453,16 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
         </For>
         <For
           each={[
-            live()
-              ? next()
-                ? `Next: ${next()?.track.title}`
-                : track().title
-              : waiting()
-                ? opening()
-                  ? "Loading"
-                  : "Couldn’t load"
-                : track().artist,
+            // Also in a pause, since resuming goes on to it.
+            next()
+              ? `Next: ${next()?.track.title}`
+              : live()
+                ? track().title
+                : waiting()
+                  ? opening()
+                    ? "Loading"
+                    : "Couldn’t load"
+                  : track().artist,
           ]}
         >
           {(says) => (
@@ -1544,9 +1484,9 @@ export function Player(props: { tracks: Library["tracks"]; playlists: Library["p
           size="touch"
           class="pop relative overflow-hidden"
           data-out="pop"
-          onClick={() => action().run()}
+          onClick={press}
         >
-          <For each={[action().label]}>
+          <For each={[ACTION[action()].label]}>
             {(label) => (
               <span class="swap" data-out="swap">
                 {label}

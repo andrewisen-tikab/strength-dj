@@ -19,7 +19,7 @@ The Preparation App lives in `prep/`, in Rust and GPUI. Run `cargo fmt`, `cargo 
 ## Testing
 
 Read `docs/agents/testing.md` before checking a change. It says which checks go with which change, how to drive both apps from a script, and what
-only the user can judge. CI runs the basics, not the end-to-end tests (`bun run e2e`, and `cargo test --features driver --test app`).
+only the user can judge. CI runs the basics, not the end-to-end tests (`bun run e2e`, and `cargo test --features driver --test app --test random`).
 
 The repo is meant to be public: never commit songs, real covers, `.env` or the address of the live site.
 

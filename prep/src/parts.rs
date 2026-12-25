@@ -133,7 +133,7 @@ fn intro(bars: &[Bar], build: usize, drop: usize, rest: Option<usize>) -> Option
                 _ if rest == Some(at) => 1.,
                 _ if at % 8 == 0 => 0.75,
                 // The bars may be counted from somewhere else, but whole phrases lead to the drop.
-                _ if (drop - at).is_multiple_of(8) => 0.6,
+                _ if drop.abs_diff(at).is_multiple_of(8) => 0.6,
                 _ => 0.5,
             };
             (at, likely * (0.3 + turn(bars, at)))

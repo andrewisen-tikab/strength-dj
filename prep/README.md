@@ -74,7 +74,7 @@ Drag or scroll sideways on the large waveform to move through the song, and scro
 
 ```sh
 cargo test
-cargo test --features driver --test app
+cargo test --features driver --test app --test random
 ```
 
 The first runs the unit tests. The second makes up two songs and takes them from import to export in the real app, in a folder of its own

@@ -3,7 +3,7 @@ import type { Track } from "./schema"
 
 export type Next<Audio> = { track: Track; audio?: Audio }
 
-type Needs<Audio> = {
+export type Needs<Audio> = {
   /** Fetches a track, dropping any older download. */
   download: (track: Track) => Promise<Audio>
   /** Drops any download. */

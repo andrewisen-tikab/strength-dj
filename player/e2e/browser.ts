@@ -68,7 +68,7 @@ export class Phone {
     })
   }
 
-  static async open(url: string) {
+  static async open(url: string, flags: string[] = []) {
     const program = process.env["CHROME"] ?? CHROMES.find((path) => existsSync(path))
     if (!program) throw new Error("Chrome was not found. Set CHROME to where it is.")
     const folder = await mkdtemp(join(tmpdir(), "strength-dj-"))
@@ -80,6 +80,7 @@ export class Phone {
         "--no-first-run",
         "--remote-debugging-port=0",
         `--user-data-dir=${folder}`,
+        ...flags,
         "about:blank",
       ],
       { stdout: "ignore", stderr: "ignore" },
@@ -211,4 +212,31 @@ export class Phone {
       .parse(await this.send("Page.captureScreenshot", { format: "png" }))
     await Bun.write(path, Buffer.from(data, "base64"))
   }
+}
+
+/** Serves the Player with the invented tracks, on a port of its own. */
+export async function serve() {
+  const free = Bun.serve({ port: 0, fetch: () => new Response() })
+  const { port } = free
+  await free.stop(true)
+  const url = `http://127.0.0.1:${port}`
+  const vite = Bun.spawn(
+    ["node_modules/.bin/vite", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
+    {
+      cwd: join(import.meta.dir, ".."),
+      env: { ...process.env, STRENGTH_DJ_DEMO: "1" },
+      stdout: "ignore",
+      stderr: "ignore",
+    },
+  )
+  await until(
+    "the dev server",
+    () =>
+      fetch(url).then(
+        (r) => r.ok || undefined,
+        () => undefined,
+      ),
+    30,
+  )
+  return { url, vite }
 }
