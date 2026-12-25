@@ -93,6 +93,8 @@ export function Player(props: { tracks: Library["tracks"] }) {
   const [count, setCount] = createSignal(0)
   const [time, setTime] = createSignal("0:30")
   const [est, setEst] = createSignal(30)
+  /** What plays on the way to the rest loop, in a track that has just started. */
+  const [before, setBefore] = createSignal<"Intro" | "Verse" | undefined>(undefined)
   const [playing, setPlaying] = createSignal(false)
   const [span, setSpan] = createSignal<readonly [number, number]>([0, 1])
   const wideQuery = matchMedia("(min-width: 56rem) and (min-height: 32rem)"),
@@ -143,6 +145,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
         sounding = playing()
       move?.(at)
       setTime(clock(at))
+      setBefore(engine.before(at))
       const front =
         engine.mode === "lead"
           ? Math.max(0, now - engine.dropFrom) / (engine.dropAt - engine.dropFrom)
@@ -274,7 +277,7 @@ export function Player(props: { tracks: Library["tracks"] }) {
     idle()
       ? "Ready"
       : {
-          rest: "Rest loop",
+          rest: before() ?? "Rest loop",
           free: "Playing from here",
           lead: "Lead-in",
           drop: "Set",

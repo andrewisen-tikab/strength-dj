@@ -4,7 +4,7 @@ use crate::{
     decode::{decode, name_from_file, read_tags},
     grid::{Bars, Grid, Tempo},
     parts,
-    track::{Drop, Parts, Track},
+    track::{Drop, Ends, Parts, Track},
 };
 use anyhow::{Context, Result, ensure};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
@@ -137,7 +137,7 @@ impl Store {
         self.save_wave(id, &wave)?;
         let color = self.save_cover(id, tags.cover.as_deref(), &title)?;
         let grid = grid.unwrap_or_else(|| Grid::steady(tags.bpm.unwrap_or(128.), 0.));
-        let drops = parts::suggest(&audio, &grid);
+        let found = parts::suggest(&audio, &grid);
         let mut track = Track {
             id,
             path: path.to_owned(),
@@ -149,8 +149,9 @@ impl Store {
             color,
             grid_checked: false,
             parts: Parts::New,
+            ends: None,
         };
-        track.suggest(drops);
+        track.suggest(found);
         Ok(track)
     }
 
@@ -215,6 +216,8 @@ pub struct PlayerTrack {
     pub artist: String,
     grid: Vec<Tempo>,
     drops: Vec<PlayerDrop>,
+    intro: Option<Bars>,
+    outro: Option<Bars>,
     cover: String,
     audio: PlayerAudio,
 }
@@ -249,6 +252,9 @@ impl Store {
             .iter()
             .map(|d| Drop { rest: Some(d.rest), build: Some(d.build.0), section: Some(d.section) })
             .collect();
+        // An older Player has neither, and then they are looked for with the drops it does have.
+        track.ends = (from.intro.is_some() || from.outro.is_some())
+            .then(|| Ends { intro: from.intro.map(|i| i.1), outro: from.outro.map(|o| o.0) });
         if let Ok(picture) = fs::read(dir.join(&from.cover)) {
             track.color = self.save_cover(id, Some(&picture), &from.title)?;
         }

@@ -28,6 +28,10 @@ struct Entry<'a> {
     grid: &'a [Tempo],
     duration: f64,
     drops: Vec<Parts>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    intro: Option<Bars>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outro: Option<Bars>,
     cover: String,
     thumb: String,
     color: &'a str,
@@ -134,6 +138,8 @@ pub fn export(
             grid: track.grid.tempos(),
             duration: track.duration,
             drops: drops.collect(),
+            intro: track.range(0, Part::Intro),
+            outro: track.range(0, Part::Outro),
             cover: format!("./{cover}"),
             thumb: format!("./{thumb}"),
             color: &track.color,
@@ -240,6 +246,8 @@ mod tests {
         let library: serde_json::Value =
             serde_json::from_slice(&fs::read(to.join("library.json")).unwrap()).unwrap();
         assert_eq!(library["version"], 2);
+        assert_eq!(library["tracks"][1]["intro"], serde_json::json!([0, 8]));
+        assert_eq!(library["tracks"][1]["outro"], serde_json::json!([80, 128]));
         assert_eq!(library["tracks"][1]["drops"][0]["build"], serde_json::json!([40, 48]));
     }
 

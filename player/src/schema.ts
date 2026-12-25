@@ -74,6 +74,10 @@ export const Track = z
         (all) => all.every((d, i) => i === 0 || d.section[0] > (all[i - 1]?.section[0] ?? 0)),
         "Drops must be in the order they come",
       ),
+    /** Before the first verse, for fading the track in over. Not every track has one. */
+    intro: Part.refine(([from]) => from === 0, "The intro must start the track").optional(),
+    /** After the last drop. */
+    outro: Part.optional(),
     cover: z.string().min(1),
     thumb: z.string().min(1),
     /** The cover's ground colour. */
@@ -86,6 +90,10 @@ export const Track = z
     (t) => t.drops.every((d) => barAt(t, Math.max(d.rest[1], d.section[1])) <= t.duration + 0.01),
     { path: ["duration"], message: "Every part must fit inside the track" },
   )
+  .refine((t) => barAt(t, Math.max(t.intro?.[1] ?? 0, t.outro?.[1] ?? 0)) <= t.duration + 0.01, {
+    path: ["duration"],
+    message: "The intro and outro must fit inside the track",
+  })
 export type Track = z.infer<typeof Track>
 
 export const Library = z.object({

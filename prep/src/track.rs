@@ -1,20 +1,43 @@
 //! A track in the collection, with the parts the user has marked on it.
-use crate::grid::{BARS_PER_PHRASE, Bars, Grid};
+use crate::{
+    grid::{BARS_PER_PHRASE, Bars, Grid, entry},
+    parts::Found,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
+    Intro,
     Rest,
     Build,
     Section,
+    Outro,
 }
 
 impl Part {
+    /// What every drop has of its own.
     pub const ALL: [Self; 3] = [Self::Rest, Self::Build, Self::Section];
+    /// What a track has once.
+    pub const ENDS: [Self; 2] = [Self::Intro, Self::Outro];
+
+    pub fn is_end(self) -> bool {
+        Self::ENDS.contains(&self)
+    }
+
+    /// Whether its start and its end can be moved. The others follow from something else.
+    pub fn moves(self) -> (bool, bool) {
+        match self {
+            Self::Intro => (false, true),
+            Self::Rest | Self::Section => (true, true),
+            Self::Build | Self::Outro => (true, false),
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::Intro => "Intro",
+            Self::Outro => "Outro",
             Self::Rest => "Rest loop",
             Self::Build => "Build-up",
             Self::Section => "Drop section",
@@ -37,6 +60,7 @@ impl Drop {
             Part::Rest => self.rest,
             Part::Build => Some((self.build?, self.section?.0)).filter(|(a, z)| a < z),
             Part::Section => self.section,
+            Part::Intro | Part::Outro => None,
         }
     }
 
@@ -51,6 +75,15 @@ impl Drop {
     fn order(&self) -> i32 {
         self.section.map(|s| s.0).or(self.build).or(self.rest.map(|r| r.1)).unwrap_or(i32::MAX)
     }
+}
+
+/// The parts around the song itself, which are for mixing. A track can be without either.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ends {
+    /// The bar where the intro ends and the first verse starts.
+    pub intro: Option<i32>,
+    /// The bar where the outro starts, after the last drop.
+    pub outro: Option<i32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -72,6 +105,9 @@ pub struct Track {
     pub grid_checked: bool,
     #[serde(default)]
     pub parts: Parts,
+    /// Nothing until they have been looked for.
+    #[serde(default)]
+    pub ends: Option<Ends>,
 }
 
 /// Where a track's parts come from.
@@ -117,20 +153,31 @@ impl Track {
         (self.grid.bar_of(self.duration) + 1e-6).floor() as i32
     }
 
+    /// Where a part is, for one of the drops or for the whole track.
+    pub fn range(&self, drop: usize, part: Part) -> Option<Bars> {
+        match part {
+            Part::Intro => Some((0, self.ends?.intro?)),
+            Part::Outro => Some((self.ends?.outro?, self.last_bar())).filter(|(a, z)| a < z),
+            _ => self.drops.get(drop)?.range(part),
+        }
+    }
+
+    /// Where the Player starts the track, and how long it takes to fade in, in seconds.
+    pub fn entry(&self) -> Option<(f64, f64)> {
+        let rest = self.drops.first()?.rest?;
+        Some(entry(&self.grid, self.ends.and_then(|e| e.intro), rest.0))
+    }
+
     pub fn status(&self) -> Status {
         if self.drops.iter().all(Drop::is_empty) {
             return Status::Unmarked;
         }
         let last = self.last_bar();
         for (i, drop) in self.drops.iter().enumerate() {
-            let missing: Vec<&str> = Part::ALL
+            let missing: Vec<String> = Part::ALL
                 .iter()
                 .filter(|p| drop.range(**p).is_none())
-                .map(|p| match p {
-                    Part::Rest => "rest loop",
-                    Part::Build => "build-up",
-                    Part::Section => "drop section",
-                })
+                .map(|p| p.name().to_lowercase())
                 .collect();
             let list = match missing.as_slice() {
                 [] => None,
@@ -159,7 +206,8 @@ impl Track {
     }
 
     /// Replaces the parts with ones found in the audio.
-    pub fn suggest(&mut self, drops: Vec<Drop>) {
+    pub fn suggest(&mut self, Found { drops, ends }: Found) {
+        self.ends = Some(ends);
         self.parts = if drops.is_empty() { Parts::Checked } else { Parts::Suggested };
         self.drops = drops;
     }
@@ -167,6 +215,15 @@ impl Track {
     /// Puts a part of a drop somewhere, kept inside the track. Loops are whole phrases.
     pub fn set_part(&mut self, drop: usize, part: Part, (from, to): Bars) {
         let last = self.last_bar();
+        if part.is_end() {
+            let ends = self.ends.get_or_insert_default();
+            if part == Part::Intro {
+                ends.intro = Some(to.clamp(1, last.max(1)));
+            } else {
+                ends.outro = Some(from.clamp(0, (last - 1).max(0)));
+            }
+            return;
+        }
         let Some(d) = self.drops.get_mut(drop) else { return };
         if part == Part::Build {
             let end = d.section.map_or(last, |s| s.0);
@@ -189,11 +246,20 @@ impl Track {
     }
 
     pub fn clear_part(&mut self, drop: usize, part: Part) {
+        if part.is_end() {
+            let ends = self.ends.get_or_insert_default();
+            if part == Part::Intro {
+                ends.intro = None
+            } else {
+                ends.outro = None
+            }
+            return;
+        }
         let Some(d) = self.drops.get_mut(drop) else { return };
         match part {
             Part::Rest => d.rest = None,
             Part::Build => d.build = None,
-            Part::Section => d.section = None,
+            _ => d.section = None,
         }
     }
 
@@ -228,6 +294,7 @@ impl Track {
             .iter()
             .map(|d| [d.rest, d.section].map(|r| r.map(|(a, z)| (moved(a), moved(z)))))
             .collect();
+        let ends = self.ends.map(|e| [e.intro, e.outro].map(|bar| bar.map(moved)));
         let builds: Vec<Option<i32>> = before.iter().map(|d| d.build.map(moved)).collect();
         for (i, ([rest, section], build)) in marks.into_iter().zip(builds).enumerate() {
             self.drops[i].build = None;
@@ -239,6 +306,11 @@ impl Track {
             }
             if let Some(bar) = build {
                 self.set_part(i, Part::Build, (bar, bar));
+            }
+        }
+        for (part, bar) in Part::ENDS.into_iter().zip(ends.into_iter().flatten()) {
+            if let Some(bar) = bar {
+                self.set_part(0, part, (bar, bar));
             }
         }
     }
@@ -272,6 +344,7 @@ pub mod tests {
             color: "#2b4a5e".into(),
             grid_checked: false,
             parts: Parts::Checked,
+            ends: Some(Ends { intro: Some(8), outro: Some(80) }),
         }
     }
 
@@ -294,11 +367,11 @@ pub mod tests {
     fn suggested_parts_are_not_ready_until_checked() {
         let mut t = track();
         let drops = t.drops.clone();
-        t.suggest(drops);
+        t.suggest(Found { drops, ends: Ends::default() });
         assert_eq!(t.status(), Status::Suggested);
         t.parts = Parts::Checked;
         assert_eq!(t.status(), Status::Ready);
-        t.suggest(Vec::new());
+        t.suggest(Found::default());
         assert_eq!(t.status(), Status::Unmarked);
         // Collections saved before parts were suggested have no such field.
         let mut old = serde_json::to_value(track()).unwrap();
@@ -322,6 +395,19 @@ pub mod tests {
     }
 
     #[test]
+    fn the_intro_and_outro_belong_to_the_whole_track() {
+        let mut t = track();
+        assert_eq!(t.range(5, Part::Intro), Some((0, 8)));
+        assert_eq!(t.range(0, Part::Outro), Some((80, 128)));
+        t.set_part(0, Part::Intro, (0, 300));
+        t.set_part(0, Part::Outro, (-4, 0));
+        assert_eq!(t.ends, Some(Ends { intro: Some(128), outro: Some(0) }));
+        t.clear_part(0, Part::Intro);
+        assert_eq!(t.range(0, Part::Intro), None);
+        assert_eq!(t.status(), Status::Ready);
+    }
+
+    #[test]
     fn drops_are_kept_in_order() {
         let mut t = track();
         let new = t.add_drop();
@@ -339,6 +425,7 @@ pub mod tests {
         assert_eq!(at(&t), 90.);
         assert_eq!(t.drops[0].section, Some((24, 32)));
         assert_eq!(t.drops[0].build, Some(20));
+        assert_eq!(t.ends, Some(Ends { intro: Some(4), outro: Some(40) }));
         t.set_grid(t.grid.with_change(60., 100.));
         assert!((at(&t) - 90.).abs() < 1.3);
     }

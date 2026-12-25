@@ -61,10 +61,12 @@ and the track collection with waveform previews below. See the
   **Build-up** and **Drop Section**, on a large waveform. The app suggests them from where the bass
   comes back, and exports a track once the user has checked them. Markers snap to bars, and loops are
   whole **Phrases**.
+- **Intro and outro:** the app finds where the first **Verse** starts and where the **Outro**
+  does, once for each **Track**. The user can move them.
 - **Playback:** plays and seeks freely in any **Track**, and previews loops and
   the full **Lead-in**.
 - **Two players:** loads two tracks side by side to hear how the **Player** will
-  switch from one **Rest Loop** to the other. Each player has its own keys, and a crossfader
+  switch from one **Track** to the other. Each player has its own keys, and a crossfader
   sets how much is heard of each. Nothing is saved for the pair.
 - **Export:** produces one folder containing the **Player**, the track data and
   copies of the MP3 files. Tracks without a complete **Drop** are left out.
@@ -95,8 +97,11 @@ One main button offers a single action at a time:
   can pick another, or tap the waveform just before it.
 
 - Returning to the **Rest Loop** uses a short crossfade.
-- Picking another **Track** while resting crossfades to its **Rest Loop** over
-  about 4 seconds, without tempo matching.
+- Picking another **Track** while resting crossfades to it over the last bars of its
+  **Intro**, at least 4 seconds, without tempo matching. The **Verse** starts as the
+  old **Track** is gone, and plays on into the **Rest Loop**. **Start Set** already works
+  on the way there. Without an **Intro** before the **Rest Loop**, the **Track** starts in
+  the **Rest Loop**.
 - A **Track** picked during a **Lead-in** or set is marked as next, and starts
   when the user presses **Start Rest** or **Cancel**.
 - A pause button is available. After a pause or an interruption such as a phone

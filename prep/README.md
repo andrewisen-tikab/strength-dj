@@ -21,6 +21,8 @@ While developing, run `cargo run` in `prep/`.
 3. **Parts:** the app suggests drops where the bass comes back. Listen to each one's lead-in, then press
    **They're right**. A track with unchecked suggestions is not exported.
    To mark parts yourself, play to where a part starts and press `1` for the rest loop, `2` for the build-up or `3` for the drop.
+   The **intro** (before the first verse) and **outro** (after the last drop) are found too. The phone fades a song in over
+   the end of its intro. Press `4` where the verse starts, or `5` where the outro does, to correct them.
    Drag the edges to adjust. **+** adds another drop. Right-click a track to have its parts suggested again.
 4. **Lead-in:** hear what the phone will play after Start set.
 5. **Export**, then upload the folder.
@@ -32,6 +34,7 @@ While developing, run `cargo run` in `prep/`.
 | Space | Play or pause |
 | ← → | Back or on one bar, with Shift four bars |
 | 1 2 3 | Mark the rest loop, build-up or drop at the playhead |
+| 4 5 | Mark where the first verse or the outro starts |
 | [ ] | Previous or next drop |
 | , . | Move the grid 5 ms |
 | L, M | Loops, metronome |

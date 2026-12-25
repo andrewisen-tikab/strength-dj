@@ -106,12 +106,16 @@ fn print_parts(ids: &[PathBuf]) {
                 .collect();
             all.join(" | ")
         };
+        let ends = |e: track::Ends| format!("{:?} {:?}", e.intro, e.outro).replace("Some", "");
+        let found = parts::suggest(&audio, &track.grid);
         println!(
-            "{} {}\n  saved      {}\n  suggested  {}",
+            "{} {}\n  saved      {} ends {}\n  suggested  {} ends {}",
             track.id,
             track.title,
             text(&track.drops),
-            text(&parts::suggest(&audio, &track.grid))
+            ends(track.ends.unwrap_or_else(|| parts::ends(&audio, &track.grid, &track.drops))),
+            text(&found.drops),
+            ends(found.ends)
         );
     }
 }

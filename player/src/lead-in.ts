@@ -32,6 +32,21 @@ const lineFrom = (bar: number, every: number, origin = 0) =>
 export const untilBar = (track: Gridded, sec: number) =>
   Math.max(0, barAt(track, lineFrom(barOf(track, sec), 1)) - sec)
 
+/** Seconds to fade from one track to the next. */
+const CROSSFADE = 4
+/**
+ * Where a track starts, and how many seconds it fades in for. It comes in over the last bars of the
+ * intro, so that the first verse begins just as the track before it is gone. Without an intro ahead
+ * of the rest loop, it starts in the rest loop.
+ */
+export function entry(track: Gridded, intro: Bars | undefined, rest: Bars) {
+  if (!intro || intro[1] > rest[0]) return { at: barAt(track, rest[0]), fade: CROSSFADE }
+  const verse = intro[1]
+  let from = verse
+  while (from > 0 && lasts(track, [from, verse]) < CROSSFADE - HAIR) from--
+  return { at: barAt(track, from), fade: Math.max(CROSSFADE, lasts(track, [from, verse])) }
+}
+
 const BEATS = [0, 1, 2, 3] as const
 /** How hard each beat of the bar is still ringing: 1 as it hits, then down towards 0. */
 export function beats(track: Gridded, position: number) {

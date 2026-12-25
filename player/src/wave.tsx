@@ -23,11 +23,15 @@ const PARTS = [
   ["section", "Drop"],
 ] as const
 type Mark = { name: string; bars: Drop["rest"]; drop: boolean; aimed: boolean }
+const whole = (name: string, bars: Drop["rest"] | undefined): Mark[] =>
+  bars ? [{ name, bars, drop: false, aimed: false }] : []
 /** The parts of the drop being aimed for, and where the track's other drops are. */
-function marksFor({ drops }: Track, chosen: number): Mark[] {
+function marksFor({ drops, intro, outro }: Track, chosen: number): Mark[] {
   const aim = drops[chosen] ?? drops[0]
   const named = (i: number) => (drops.length > 1 ? `Drop ${i + 1}` : "Drop")
   return [
+    ...whole("Intro", intro),
+    ...whole("Outro", outro),
     ...drops.flatMap((d, i) =>
       d === aim ? [] : [{ name: named(i), bars: d.section, drop: true, aimed: false }],
     ),

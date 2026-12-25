@@ -9,6 +9,7 @@ import {
   barOf,
   type Bars,
   beats,
+  entry,
   type Gridded,
   planLeadIn,
   tempoText,
@@ -43,6 +44,16 @@ const shared = z
         join: z.number(),
         drop: z.number(),
         skip: z.number(),
+      }),
+    ),
+    entries: z.array(
+      z.object({
+        name: z.string(),
+        track: z.string(),
+        intro: z.number().nullable(),
+        rest: z.number(),
+        at: z.number(),
+        fade: z.number(),
       }),
     ),
   })
@@ -99,6 +110,14 @@ describe("planLeadIn", () => {
     // Four more bars: of 2 s if the loop starts over, of 2.5 s if the track plays on.
     expect(planLeadIn(varied, at, late, 30, true).join).toBeCloseTo(8.1)
     expect(planLeadIn(varied, at, late, 30, false).join).toBeCloseTo(10.1)
+  })
+})
+
+describe("entry", () => {
+  test.each(shared.entries)("$name", (c) => {
+    const start = entry(on(c.track), c.intro === null ? undefined : [0, c.intro], [c.rest, 40])
+    expect(start.at).toBeCloseTo(c.at)
+    expect(start.fade).toBeCloseTo(c.fade)
   })
 })
 

@@ -2,11 +2,13 @@
 //!
 //! At a drop the bass comes back, after some bars without much of it. The build-up starts where the
 //! sound changes the most before that, and the rest loop is what plays right before the build-up.
+//! The intro ends at the biggest change among the first bars, which is where the song itself starts.
+//! The outro starts where the music after the last drop gets thinner.
 use crate::{
     analyse::{Loudness, mono},
     decode::Audio,
     grid::{BARS_PER_PHRASE, Bars, Grid},
-    track::Drop,
+    track::{Drop, Ends},
 };
 
 /// How loud the low, middle and high sounds are in a bar, where 1 is a loud bar of this track.
@@ -21,7 +23,32 @@ const SHORTEST: usize = 4;
 /// The lengths a build-up can have, with the usual ones first in line.
 const BUILDS: [(usize, f64); 6] = [(8, 1.), (16, 0.75), (12, 0.6), (4, 0.6), (6, 0.5), (10, 0.5)];
 
-pub fn suggest(audio: &Audio, grid: &Grid) -> Vec<Drop> {
+/// The first verse starts at least this long before the build-up, in bars.
+const VERSE: usize = 8;
+/// An outro is never shorter than this, in bars.
+const OUTRO: usize = 8;
+
+#[derive(Debug, Default)]
+pub struct Found {
+    pub drops: Vec<Drop>,
+    pub ends: Ends,
+}
+
+pub fn suggest(audio: &Audio, grid: &Grid) -> Found {
+    let (bars, changes) = measure(audio, grid);
+    let mut drops = from_bars(&bars, &changes);
+    let ends = ends_of(&bars, &drops, false);
+    leave_intro(&bars, &changes, &mut drops, ends.intro);
+    Found { drops, ends }
+}
+
+/// Finds the intro and outro of a track whose drops are already placed.
+pub fn ends(audio: &Audio, grid: &Grid, drops: &[Drop]) -> Ends {
+    ends_of(&measure(audio, grid).0, drops, true)
+}
+
+/// How loud every bar is, and the bars where the tempo changes.
+fn measure(audio: &Audio, grid: &Grid) -> (Vec<Bar>, Vec<usize>) {
     let loud = Loudness::new(&mono(audio));
     let count = (grid.bar_of(audio.seconds()) + 1e-6).floor().max(0.) as i32;
     let mut bars: Vec<Bar> =
@@ -32,8 +59,72 @@ pub fn suggest(audio: &Audio, grid: &Grid) -> Vec<Drop> {
         let top = all.get(all.len() * 95 / 100).copied().unwrap_or(0.).max(1e-4);
         bars.iter_mut().for_each(|b| b[band] /= top);
     }
-    let changes: Vec<usize> = grid.tempos()[1..].iter().map(|t| t.bar.max(0) as usize).collect();
-    from_bars(&bars, &changes)
+    let changes = grid.tempos()[1..].iter().map(|t| t.bar.max(0) as usize).collect();
+    (bars, changes)
+}
+
+/// If the drops are `placed`, their first rest loop is where it should be, so not in the intro.
+fn ends_of(bars: &[Bar], drops: &[Drop], placed: bool) -> Ends {
+    let first = drops.iter().find_map(|d| Some((d.build?, d.section?.0)));
+    let rest = drops.first().and_then(|d| d.rest).filter(|r| placed && r.0 >= 4);
+    let last = drops.iter().rev().find_map(|d| d.section);
+    let bar = |b: i32| usize::try_from(b).unwrap_or(0).min(bars.len());
+    Ends {
+        intro: first
+            .and_then(|(build, drop)| intro(bars, bar(build), bar(drop), rest.map(|r| bar(r.0)))),
+        outro: last.and_then(|(from, to)| outro(bars, bar(from), bar(to))),
+    }
+}
+
+/// Where the first verse starts. Intros are nearly always 8, 16 or 32 bars.
+fn intro(bars: &[Bar], build: usize, drop: usize, rest: Option<usize>) -> Option<i32> {
+    let last = rest.unwrap_or(build.saturating_sub(2)).min(32);
+    let (at, score) = (4..=last)
+        .map(|at| {
+            let likely = match at {
+                16 | 32 => 1.,
+                _ if rest == Some(at) => 1.,
+                _ if at % 8 == 0 => 0.75,
+                // The bars may be counted from somewhere else, but whole phrases lead to the drop.
+                _ if (drop - at).is_multiple_of(8) => 0.6,
+                _ => 0.5,
+            };
+            (at, likely * (0.3 + turn(bars, at)))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let enough = if rest == Some(at) { 0.45 } else { 0.6 };
+    (score >= enough && at + VERSE <= build).then_some(at as i32)
+}
+
+/// Where the music after the last drop section gets thinner for good.
+fn outro(bars: &[Bar], from: usize, to: usize) -> Option<i32> {
+    // The last bars fade out or are cut short, which says nothing about the others.
+    let end = bars.len().saturating_sub(2);
+    let (at, score) = (to..(bars.len() + 1).saturating_sub(OUTRO))
+        .step_by(BARS_PER_PHRASE as usize)
+        .map(|at| {
+            let (before, after) = (&bars[from..at], &bars[at..end]);
+            let less = |k| mean(before, k) - mean(after, k);
+            let likely = if (at - from).is_multiple_of(8) { 1. } else { 0.7 };
+            let (n, m) = (before.len() as f64, after.len() as f64);
+            // Splits off the longest stretches that differ the most.
+            (at, likely * (less(0) + 1.5 * (less(1) + less(2))) * (n * m / (n + m)).sqrt())
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    (score > 0.5).then_some(at as i32)
+}
+
+/// Moves a rest loop that starts during the intro to after it, if that leaves enough of it.
+fn leave_intro(bars: &[Bar], changes: &[usize], drops: &mut [Drop], intro: Option<i32>) {
+    let Some((intro, first)) = intro.zip(drops.first().copied()) else { return };
+    let (Some(old), Some(build)) = (first.rest, first.build) else { return };
+    if old.0 >= intro {
+        return;
+    }
+    let new = rest_loop(bars, build as usize, intro as usize, changes).filter(|r| r.1 - r.0 >= 8);
+    for drop in drops.iter_mut().filter(|d| new.is_some() && d.rest == Some(old)) {
+        drop.rest = new;
+    }
 }
 
 fn mean(bars: &[Bar], band: usize) -> f64 {
@@ -94,11 +185,23 @@ fn find(bars: &[Bar]) -> Vec<usize> {
 
 /// How much the sound changes at a bar line, over the bars around it.
 fn change(bars: &[Bar], at: usize) -> f64 {
+    changes_at(bars, at).iter().map(|c| c.abs()).sum()
+}
+
+/// The same for the start of a song after its intro. Drums that come in are still the intro, but when
+/// they stop, or when the rest of the sound changes, it is over.
+fn turn(bars: &[Bar], at: usize) -> f64 {
+    let [low, mid, high] = changes_at(bars, at);
+    let bass = if low > 0. { 0.25 * low } else { -low };
+    bass + mid.abs() + high.abs()
+}
+
+fn changes_at(bars: &[Bar], at: usize) -> [f64; 3] {
     let (before, after) = (&bars[at.saturating_sub(4)..at], &bars[at..(at + 4).min(bars.len())]);
     if before.is_empty() || after.is_empty() {
-        return 0.;
+        return [0.; 3];
     }
-    (0..3).map(|k| ((mean(after, k) + 0.1) / (mean(before, k) + 0.1)).ln().abs()).sum()
+    [0, 1, 2].map(|k| ((mean(after, k) + 0.1) / (mean(before, k) + 0.1)).ln())
 }
 
 /// Where the bars that could be looped before a build-up begin.
@@ -192,6 +295,39 @@ mod tests {
             section: Some(section),
         };
         assert_eq!(drops, [drop((8, 24), 24, (32, 48)), drop((48, 64), 64, (72, 88))]);
+    }
+
+    #[test]
+    fn finds_the_intro_and_outro_of_a_dj_edit() {
+        let bars = song(&[
+            (8, 0.3, 0.4, 0.4),
+            (8, 1., 0.5, 0.5),
+            (24, 0.2, 0.6, 0.5),
+            (8, 0., 0.8, 0.9),
+            (16, 1., 0.9, 0.9),
+            (16, 1., 0.4, 0.4),
+            (2, 0.1, 0., 0.),
+        ]);
+        let mut drops = from_bars(&bars, &[]);
+        let ends = ends_of(&bars, &drops, false);
+        assert_eq!(ends, Ends { intro: Some(16), outro: Some(64) });
+        // A rest loop is moved out of the intro.
+        drops[0].rest = Some((12, 28));
+        drops[0].build = Some(28);
+        leave_intro(&bars, &[], &mut drops, ends.intro);
+        assert_eq!(drops[0].rest, Some((20, 28)));
+        // One that the user placed is right, so the intro has to end before it.
+        drops[0].rest = Some((8, 24));
+        assert_eq!(ends_of(&bars, &drops, true).intro, Some(8));
+    }
+
+    #[test]
+    fn does_not_make_up_an_intro_or_outro() {
+        // The rest loop is all there is before the build-up, and the song stops after its drop.
+        let bars = song(&[(16, 0.3, 0.6, 0.6), (8, 0., 0.8, 0.9), (16, 1., 0.9, 0.9)]);
+        let drops = from_bars(&bars, &[]);
+        assert_eq!(ends_of(&bars, &drops, false), Ends::default());
+        assert_eq!(ends_of(&[], &[], true), Ends::default());
     }
 
     #[test]

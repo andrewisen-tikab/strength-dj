@@ -1,5 +1,5 @@
 // Plays a track as rest loop -> build-up -> drop section (looped), joining only on phrase lines.
-import { barAt, type Bars, planLeadIn, untilBar } from "./lead-in"
+import { barAt, type Bars, entry, planLeadIn, untilBar } from "./lead-in"
 import { cutLoop } from "./loop"
 import type { Drop, Track } from "./schema"
 
@@ -15,8 +15,6 @@ type Voice = {
 }
 
 const LEVEL = 0.85
-/** Seconds to fade from one track to the next. */
-const CROSSFADE = 4
 const SHORT = 0.05
 const CLICK = 0.012
 
@@ -157,6 +155,12 @@ export class Engine {
     return p >= to ? from + ((p - to) % (to - from)) : p
   }
 
+  /** What is playing on the way to the first rest loop, if it is not there yet. */
+  before(sec: number) {
+    if (this.mode !== "rest" || sec >= this.span(this.drop.rest)[0]) return undefined
+    return sec < barAt(this.track, this.track.intro?.[1] ?? 0) ? "Intro" : "Verse"
+  }
+
   /** Position in the track, in seconds, as heard now. */
   pos(at = this.now) {
     if (this.b && at >= this.b.at) return this.where(this.b, at)
@@ -164,13 +168,14 @@ export class Engine {
     return this.span(this.drop.rest)[0]
   }
 
-  private rest(at: number, fade: number) {
+  /** Plays the rest loop, or from somewhere before it and on into it. */
+  private rest(at: number, fade: number, from?: number) {
     clearTimeout(this.timer)
     this.end(this.a, at, fade)
     this.end(this.b, at, fade)
     this.b = undefined
     const loop = this.span(this.drop.rest)
-    this.a = this.voice(at, loop[0], loop, fade)
+    this.a = this.voice(at, from ?? loop[0], loop, fade)
     this.mode = "rest"
     this.changed()
   }
@@ -180,13 +185,14 @@ export class Engine {
     const fresh = !this.a
     const at = this.now + 0.06
     this.dropUnheard()
-    this.end(this.a, at, CROSSFADE)
-    this.end(this.b, at, CROSSFADE)
+    const start = entry(track, track.intro, track.drops[0].rest)
+    this.end(this.a, at, start.fade)
+    this.end(this.b, at, start.fade)
     this.a = this.b = undefined
     this.track = track
     this.chosen = 0
     this.audio = audio
-    this.rest(at, fresh ? SHORT : CROSSFADE)
+    this.rest(at, fresh ? SHORT : start.fade, start.at)
   }
 
   plan(target: number) {

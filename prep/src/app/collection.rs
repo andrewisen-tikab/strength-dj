@@ -63,7 +63,8 @@ impl Row {
         let parts = t
             .drops
             .iter()
-            .flat_map(|d| Part::ALL.into_iter().filter_map(|p| Some((p, d.range(p)?))));
+            .flat_map(|d| Part::ALL.into_iter().filter_map(|p| Some((p, d.range(p)?))))
+            .chain(Part::ENDS.into_iter().filter_map(|p| Some((p, t.range(0, p)?))));
         Self {
             id: t.id,
             title: t.title.clone().into(),

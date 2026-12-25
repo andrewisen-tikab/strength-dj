@@ -278,6 +278,11 @@ impl Prep {
                 ));
             }
         }
+        for part in Part::ENDS {
+            if let Some((from, to)) = track.range(chosen, part) {
+                parts.push((part, track.grid.bar(from), track.grid.bar(to), 1.));
+            }
+        }
         parts
     }
 
@@ -296,8 +301,9 @@ impl Prep {
         let share = |sec: f64| relative((sec / track.duration) as f32);
         let pos = self.pos(deck);
         let half = self.span() / 2.;
-        let labels = Part::ALL.into_iter().filter_map(|part| {
-            let bars = self.drop_on(deck)?.range(part)?;
+        // The parts of the drop come last, to be on top where the intro overlaps them.
+        let labels = Part::ENDS.into_iter().chain(Part::ALL).filter_map(|part| {
+            let bars = self.range_on(deck, part)?;
             // Short parts sit close together, so the drop's label is short too.
             let name = if part == Part::Section { "Drop" } else { part.name() };
             Some(
@@ -409,10 +415,11 @@ impl Prep {
             lines: if on_grid { Lines::Beats } else { Lines::Bars },
         };
         let editing = self.mode == Mode::Parts && !self.two;
-        let labels: Vec<_> = Part::ALL
+        let labels: Vec<_> = Part::ENDS
             .into_iter()
+            .chain(Part::ALL)
             .filter_map(|part| {
-                let bars = self.drop_on(deck)?.range(part)?;
+                let bars = self.range_on(deck, part)?;
                 let (a, z) = (share(track.grid.bar(bars.0)), share(track.grid.bar(bars.1)));
                 (z > 0. && a < 1.).then(|| self.part_marks(deck, part, a, z, editing, cx))
             })
@@ -473,6 +480,7 @@ impl Prep {
     ) -> Div {
         let tint = color(part);
         let chosen = editing && part == self.part;
+        let (starts, ends) = part.moves();
         let handle = |at: f32| {
             div()
                 .absolute()
@@ -501,7 +509,7 @@ impl Prep {
                     .w(px(2.))
                     .bg(tint),
             )
-            .when(part != Part::Build, |e| {
+            .when(ends, |e| {
                 e.child(
                     div()
                         .absolute()
@@ -540,7 +548,8 @@ impl Prep {
                     })
                     .child(part.name()),
             )
-            .when(chosen, |e| e.child(handle(a)).when(part != Part::Build, |e| e.child(handle(z))))
+            .when(chosen && starts, |e| e.child(handle(a)))
+            .when(chosen && ends, |e| e.child(handle(z)))
     }
 
     fn bar_numbers(
@@ -627,7 +636,6 @@ impl Prep {
             return None;
         }
         let track = self.on(deck)?;
-        let drop = self.drop_on(deck)?;
         let b = self.decks[deck].bounds[1];
         let near = |bar: i32| {
             let share = (track.grid.bar(bar) - self.pos(deck)) / self.span() + 0.5;
@@ -635,11 +643,13 @@ impl Prep {
         };
         let edges = Part::ALL
             .into_iter()
-            .filter_map(|part| Some((part, drop.range(part)?)))
+            .chain(Part::ENDS)
+            .filter_map(|part| Some((part, self.range_on(deck, part)?)))
             .flat_map(|(part, (a, z))| {
                 // A build-up ends where the drop starts, so that line belongs to the drop.
-                let end = (part != Part::Build).then_some(((part, true), z));
-                [Some(((part, false), a)), end].into_iter().flatten()
+                let (starts, ends) = part.moves();
+                let edges = [(starts, false, a), (ends, true, z)];
+                edges.into_iter().filter(|e| e.0).map(move |(_, end, bar)| ((part, end), bar))
             });
         edges
             .map(|(edge, bar)| (edge, near(bar)))
@@ -678,9 +688,10 @@ impl Prep {
         self.part = part;
         let Some(track) = self.on(deck) else { return };
         let before = Before::of(track);
-        let start = self.drop_on(deck).and_then(|d| d.range(part)).map_or(0, |r| r.0);
+        let start = self.range_on(deck, part).map_or(0, |r| r.0);
         let grip = track.grid.nearest_bar(self.time_at(deck, x)) - start;
-        self.drag = Some(if end {
+        // The intro always starts with the track, so only its end can be moved.
+        self.drag = Some(if end || part == Part::Intro {
             Drag::End { deck, part, before }
         } else {
             Drag::Move { deck, part, grip, before }
@@ -829,7 +840,7 @@ impl Prep {
                         .on_click(cx.listener(|s, _, w, cx| s.change_tempo_here(w, cx))),
                 ),
             Mode::Parts => {
-                let chips = Part::ALL.into_iter().enumerate().map(|(i, part)| {
+                let chips = Part::ALL.into_iter().chain(Part::ENDS).enumerate().map(|(i, part)| {
                     let on = part == self.part;
                     Button::new(("chip", i))
                         .small()
@@ -845,17 +856,21 @@ impl Prep {
                         .on_click(cx.listener(move |s, _, _, cx| s.show_part(part, cx)))
                 });
                 let part = self.part;
-                let bars = self.drop_on(self.active).and_then(|d| d.range(part));
+                let bars = self.range_on(self.active, part);
                 let phrases = bars.map(|(a, z)| f64::from(z - a) / f64::from(BARS_PER_PHRASE));
                 let place = match part {
                     Part::Rest => "Loop from here",
                     Part::Build => "Build-up from here",
                     Part::Section => "Drop here",
+                    Part::Intro => "Verse from here",
+                    Part::Outro => "Outro from here",
                 };
                 let action: Box<dyn Action> = match part {
                     Part::Rest => Box::new(Mark1),
                     Part::Build => Box::new(Mark2),
                     Part::Section => Box::new(Mark3),
+                    Part::Intro => Box::new(Mark4),
+                    Part::Outro => Box::new(Mark5),
                 };
                 row.child(line())
                     .children(chips)
@@ -978,10 +993,7 @@ impl Prep {
     pub(super) fn show_part(&mut self, part: Part, cx: &mut Context<Self>) {
         self.part = part;
         let deck = self.active;
-        let start = self
-            .on(deck)
-            .zip(self.drop_on(deck).and_then(|d| d.range(part)))
-            .map(|(t, r)| t.grid.bar(r.0));
+        let start = self.on(deck).zip(self.range_on(deck, part)).map(|(t, r)| t.grid.bar(r.0));
         if let Some(start) = start.filter(|_| !self.decks[deck].view.playing) {
             self.seek(deck, start, cx);
         }
@@ -1049,7 +1061,7 @@ impl Prep {
             let what = match part {
                 Part::Rest => "Start set".to_owned(),
                 Part::Build => format!("Build-up, {}", clock(left, false)),
-                Part::Section => format!("Drop, {}", clock(left, false)),
+                _ => format!("Drop, {}", clock(left, false)),
             };
             v_flex()
                 .absolute()

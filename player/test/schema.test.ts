@@ -30,6 +30,8 @@ describe("Library", () => {
     ["a loop that is not whole phrases", withDrop({ rest: [16, 30] })],
     ["no drops", withTrack({ drops: [] })],
     ["drops out of order", withTrack({ drops: first.drops.toReversed() })],
+    ["an intro that starts late", withTrack({ intro: [4, 16] })],
+    ["an outro past the end", withTrack({ outro: [100, 4000] })],
     ["no tempo", withTrack({ grid: [] })],
     ["a grid that starts late", withTrack({ grid: [{ ...tempo, bar: 4 }] })],
     // Eight bars of 2 seconds each end at 16.

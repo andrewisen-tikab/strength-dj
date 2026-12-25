@@ -19,6 +19,7 @@ pub fn part_color(part: Part) -> Rgba8 {
         Part::Rest => 0x93c5fd,
         Part::Build => 0xfbbf24,
         Part::Section => 0xf97316,
+        Part::Intro | Part::Outro => 0xa8a29e,
     }
 }
 type Rgba8 = u32;

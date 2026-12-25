@@ -86,11 +86,15 @@ impl Prep {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let muted = cx.theme().muted_foreground;
-        let rows: Vec<_> = Part::ALL
-            .into_iter()
+        // An intro and outro are only for editing. In the two players' panel there is no room.
+        let ends = if edit { &Part::ENDS[..] } else { &[] };
+        let mut rows: Vec<_> = Part::ALL
+            .iter()
+            .chain(ends)
+            .copied()
             .enumerate()
             .map(|(i, part)| {
-                let range = self.drop_on(deck).and_then(|d| d.range(part));
+                let range = self.range_on(deck, part);
                 let on = edit && part == self.part;
                 let group = SharedString::from(format!("part-{deck}-{i}"));
                 h_flex()
@@ -168,7 +172,7 @@ impl Prep {
                                         ))
                                         .on_click(cx.listener(move |s, _, _, cx| {
                                             cx.stop_propagation();
-                                            s.edit_drop("clear", cx, |t, drop| {
+                                            s.edit_part("clear", part, cx, |t, drop| {
                                                 t.clear_part(drop, part)
                                             });
                                         })),
@@ -177,8 +181,11 @@ impl Prep {
                     })
             })
             .collect();
+        let whole = rows.split_off(Part::ALL.len());
         let suggested = edit && self.on(deck).is_some_and(|t| t.parts == Parts::Suggested);
-        let help = if self.drop_on(deck).is_some_and(|d| d.is_complete()) {
+        let help = if self.part.is_end() {
+            "The phone fades a track in over the end of its intro, so that the verse starts right after. Press 4 where the verse starts, and 5 where the outro does."
+        } else if self.drop_on(deck).is_some_and(|d| d.is_complete()) {
             "Drag an edge to move or resize a part. Edges snap to bars, and the build-up always ends at the drop."
         } else {
             "Play to where a part starts, then press 1 for the rest loop, 2 for the build-up or 3 for the drop."
@@ -189,6 +196,10 @@ impl Prep {
                 e.child(div().pb_1().child(self.drop_tabs(deck, edit, cx)))
             })
             .children(rows)
+            .when(edit, |e| {
+                let title = div().pt_2().text_xs().text_color(muted).child("For the whole track");
+                e.child(title).children(whole)
+            })
             .when(suggested, |e| {
                 e.child(
                     v_flex()
@@ -456,7 +467,7 @@ impl Prep {
                             .flex_1()
                             .child(div().flex_1().h(px(4.)).rounded_full().bg(cx.theme().secondary).child(div().h_full().rounded_full().bg(white()).w(relative(gains[d]))))
                     })))
-                    .child(div().text_xs().text_color(muted).child("Switch fades between rest loops in 4 seconds, as on the phone. Nothing is saved for the pair.")),
+                    .child(div().text_xs().text_color(muted).child("Switch fades the other track in over its intro, as on the phone. Nothing is saved for the pair.")),
             )
             .child(b)
             .text_color(if self.two { cx.theme().foreground } else { ink() })

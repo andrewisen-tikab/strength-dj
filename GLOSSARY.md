@@ -32,6 +32,15 @@ Four consecutive bars of a **Track**, the unit in which the **Lead-in** is assem
 The part of a **Track** that repeats while the user rests.
 _Avoid_: Verse, intro
 
+**Intro**:
+The part of a **Track** before its first **Verse**, made for mixing. A **Track** may have none.
+
+**Verse**:
+Where the song itself begins, from the end of the **Intro** until the first **Rest Loop**.
+
+**Outro**:
+The part of a **Track** after its last **Drop**, from where the music thins out.
+
 **Build-up**:
 The original part of a **Track** that leads directly into its **Drop**.
 _Avoid_: Pre-drop

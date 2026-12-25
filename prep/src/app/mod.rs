@@ -7,10 +7,10 @@ mod panel;
 use crate::{
     audio::{Engine, View},
     decode::{Audio, decode},
-    grid::{BARS_PER_PHRASE, Bars, Grid, Plan, bpm_text, plan_lead_in},
-    parts,
+    grid::{BARS_PER_PHRASE, Bars, CROSSFADE, Grid, Plan, bpm_text, plan_lead_in},
+    parts::{self, Found},
     store::{Collection, Store, read_player_library},
-    track::{Drop, Part, Parts, Track},
+    track::{Drop, Ends, Part, Parts, Track},
     wave::{Levels, picture},
 };
 use collection::{Carried, Filter, Row, Rows};
@@ -45,6 +45,8 @@ actions!(
         Mark1,
         Mark2,
         Mark3,
+        Mark4,
+        Mark5,
         NextDrop,
         NextDropB,
         NudgeLater,
@@ -124,6 +126,7 @@ struct Before {
     drops: Vec<Drop>,
     checked: bool,
     parts: Parts,
+    ends: Option<Ends>,
 }
 
 impl Before {
@@ -134,6 +137,7 @@ impl Before {
             drops: t.drops.clone(),
             checked: t.grid_checked,
             parts: t.parts,
+            ends: t.ends,
         }
     }
 }
@@ -351,6 +355,11 @@ impl Prep {
 
     fn drop_on(&self, deck: usize) -> Option<Drop> {
         self.on(deck)?.drops.get(self.decks[deck].drop).copied()
+    }
+
+    /// Where a part of the drop being worked on is, or of the whole track.
+    fn range_on(&self, deck: usize, part: Part) -> Option<Bars> {
+        self.on(deck)?.range(self.decks[deck].drop, part)
     }
 
     fn pos(&self, deck: usize) -> f64 {
@@ -631,10 +640,12 @@ impl Prep {
     ) {
         let Some(track) = self.on(deck) else { return };
         let Some(rest) = self.drop_on(deck).and_then(|d| d.range(Part::Rest)) else { return };
-        let rest = (track.grid.bar(rest.0), track.grid.bar(rest.1));
+        // On the way to the first rest loop, a set can start from the verse as well.
+        let verse = track.entry().filter(|_| self.decks[deck].drop == 0).map(|(at, _)| at);
+        let from = track.grid.bar(rest.0);
+        let heard = verse.unwrap_or(from).min(from)..track.grid.bar(rest.1);
         let now = self.engine.view(deck).pos;
-        let outside = !(rest.0..rest.1).contains(&now);
-        if let Some(at) = at.or(outside.then_some(rest.0)) {
+        if let Some(at) = at.or((!heard.contains(&now)).then_some(from)) {
             self.seek(deck, at, cx);
         }
         let mut lead = None;
@@ -722,16 +733,22 @@ impl Prep {
         if heard(1) > heard(0) { 0 } else { 1 }
     }
 
-    /// Fades from one player's music to the other's rest loop, as when picking another track.
+    /// Fades from one player's music to the other's, as when picking another track.
     fn switch_to(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        const SECONDS: f32 = 4.;
+        // Picking a track always aims for its first drop.
+        self.decks[to].drop = 0;
+        let entry = self.on(to).and_then(Track::entry);
+        let (at, seconds) = entry.unwrap_or((0., CROSSFADE));
+        let seconds = seconds as f32;
         // Both volumes are the fade's to change, so the crossfader steps out of the way.
         self.engine.center_cross();
         self.move_cross(0.5, window, cx);
-        self.go_to_rest(to, cx);
+        self.engine.cancel_jump(to);
+        self.active = to;
+        self.seek(to, at, cx);
         self.play(to, window, cx);
-        self.engine.fade(to, Some(0.), 1., SECONDS, false);
-        self.engine.fade(1 - to, None, 0., SECONDS, true);
+        self.engine.fade(to, Some(0.), 1., seconds, false);
+        self.engine.fade(1 - to, None, 0., seconds, true);
     }
 
     /// Seconds until the drop of a set that has been started.
@@ -810,7 +827,7 @@ impl Prep {
         let Some(track) = self.track_mut(to.id) else { return };
         let now = Before::of(track);
         (track.grid, track.drops, track.grid_checked) = (to.grid, to.drops, to.checked);
-        track.parts = to.parts;
+        (track.parts, track.ends) = (to.parts, to.ends);
         if back { &mut self.redo } else { &mut self.undo }.push(now);
         self.last_edit = None;
         self.changed(to.id, cx);
@@ -843,23 +860,39 @@ impl Prep {
         self.sync_deck(deck);
     }
 
-    /// Puts the start of a part at the playhead.
+    /// Changes a part of the drop being worked on, or of the whole track.
+    fn edit_part(
+        &mut self,
+        kind: &'static str,
+        part: Part,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Track, usize),
+    ) {
+        if !part.is_end() {
+            self.edit_drop(kind, cx, change);
+        } else if let Some(id) = self.decks[self.active].track {
+            self.edit(kind, id, cx, |t| change(t, 0));
+        }
+    }
+
+    /// Puts the start of a part at the playhead, or the end of the intro.
     fn mark(&mut self, part: Part, cx: &mut Context<Self>) {
         let deck = self.active;
         let Some(track) = self.on(deck) else { return };
         let bar = track.grid.nearest_bar(self.pos(deck));
-        let length = self.drop_on(deck).and_then(|d| d.range(part)).map_or(16, |(a, z)| z - a);
+        let length = self.range_on(deck, part).map_or(16, |(a, z)| z - a);
+        let range = if part == Part::Intro { (0, bar) } else { (bar, bar + length) };
         self.part = part;
-        self.edit_drop("mark", cx, |t, drop| t.set_part(drop, part, (bar, bar + length)));
+        self.edit_part("mark", part, cx, |t, drop| t.set_part(drop, part, range));
     }
 
     fn change_length(&mut self, phrases: i32, cx: &mut Context<Self>) {
         let part = self.part;
-        self.edit_drop("length", cx, |t, drop| {
-            let Some((from, to)) = t.drops[drop].range(part) else { return };
+        self.edit_part("length", part, cx, |t, drop| {
+            let Some((from, to)) = t.range(drop, part) else { return };
             let by = phrases * BARS_PER_PHRASE;
-            if part == Part::Build {
-                // The build-up is held at its end, so it grows at the start.
+            if !part.moves().1 {
+                // It is held at its end, so it grows at the start.
                 let from = if to - from <= -by { from } else { from - by };
                 t.set_part(drop, part, (from, to));
             } else if to + by > from && to + by <= t.last_bar() {
@@ -1173,7 +1206,7 @@ impl Prep {
             });
             let grid = work.await;
             let _ = this.update_in(cx, |this, window, cx| match grid {
-                Ok(Some((drops, grid))) => {
+                Ok(Some((found, grid))) => {
                     let text = format!("Found {} BPM", grid.text());
                     this.edit("detect", id, cx, |t| {
                         t.set_grid(grid);
@@ -1182,7 +1215,7 @@ impl Prep {
                         if t.parts != Parts::Checked
                             && (t.drops.is_empty() || t.parts == Parts::Suggested)
                         {
-                            t.suggest(drops);
+                            t.suggest(found);
                         }
                     });
                     this.show_bpm(true, window, cx);
@@ -1207,15 +1240,15 @@ impl Prep {
         cx.spawn_in(window, async move |this, cx| {
             let work = cx
                 .background_spawn(async move { decode(&path).map(|a| parts::suggest(&a, &grid)) });
-            let drops = work.await;
+            let found = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let note = match drops {
-                    Ok(drops) if drops.is_empty() => {
+                let note = match found {
+                    Ok(found) if found.drops.is_empty() => {
                         Notification::warning("No clear drop was found")
                     }
-                    Ok(drops) => {
-                        let text = format!("Suggested {}", plural(drops.len(), "drop"));
-                        this.edit("suggest", id, cx, |t| t.suggest(drops));
+                    Ok(found) => {
+                        let text = format!("Suggested {}", plural(found.drops.len(), "drop"));
+                        this.edit("suggest", id, cx, |t| t.suggest(found));
                         Notification::success(text)
                     }
                     Err(error) => Notification::error(format!("{error:#}")),
@@ -1226,37 +1259,47 @@ impl Prep {
         .detach();
     }
 
-    /// Suggests parts for tracks added before the app could do that.
+    /// Suggests parts for tracks added before the app could do that. Tracks that have their drops
+    /// only get an intro and outro.
     fn suggest_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let missing = |t: &Track| t.drops.is_empty() && t.parts == Parts::New;
+        let new = |t: &Track| t.drops.is_empty() && t.parts == Parts::New;
+        let missing = move |t: &Track| new(t) || t.ends.is_none();
         let waiting: Vec<_> = self
             .saved
             .tracks
             .iter()
             .filter(|t| missing(t))
-            .map(|t| (t.id, t.path.clone(), t.grid.clone()))
+            .map(|t| (t.id, t.path.clone(), t.grid.clone(), t.drops.clone(), new(t)))
             .collect();
         if waiting.is_empty() {
             return;
         }
         cx.spawn_in(window, async move |this, cx| {
             let mut count = 0;
-            for (id, path, grid) in waiting {
-                let from = grid.clone();
-                let work =
-                    cx.background_spawn(
-                        async move { decode(&path).map(|a| parts::suggest(&a, &from)) },
-                    );
+            for (id, path, grid, drops, new) in waiting {
+                let (from, placed) = (grid.clone(), drops.clone());
+                let work = cx.background_spawn(async move {
+                    decode(&path).map(|audio| {
+                        if new {
+                            parts::suggest(&audio, &from)
+                        } else {
+                            let ends = parts::ends(&audio, &from, &placed);
+                            Found { drops: placed, ends }
+                        }
+                    })
+                });
                 // A missing file is tried again the next time the app starts.
-                let Ok(drops) = work.await else { continue };
+                let Ok(found) = work.await else { continue };
                 let done = this.update(cx, |this, cx| {
                     // The user may have marked it or changed the beatgrid in the meantime.
-                    let Some(track) = this.track_mut(id).filter(|t| missing(t) && t.grid == grid)
-                    else {
-                        return;
-                    };
-                    count += usize::from(!drops.is_empty());
-                    track.suggest(drops);
+                    let same = |t: &&mut Track| missing(t) && t.grid == grid && t.drops == drops;
+                    let Some(track) = this.track_mut(id).filter(same) else { return };
+                    if new {
+                        count += usize::from(!found.drops.is_empty());
+                        track.suggest(found);
+                    } else {
+                        track.ends = Some(found.ends);
+                    }
                     this.changed(id, cx);
                 });
                 if done.is_err() {
@@ -1337,6 +1380,7 @@ impl Prep {
                 let by = self.time_at(deck, x) - before.grid.tempos()[index].at;
                 if let Some(track) = self.track_mut(before.id) {
                     (track.grid, track.drops) = (before.grid.clone(), before.drops);
+                    track.ends = before.ends;
                     track.set_grid(before.grid.shifted_from(index, by));
                     self.changed(before.id, cx);
                 }
@@ -1356,11 +1400,12 @@ impl Prep {
         cx: &mut Context<Self>,
     ) {
         let drop = self.decks[deck].drop;
-        let Some(old) = before.drops.get(drop).and_then(|d| d.range(part)) else { return };
         let Some(track) = self.track_mut(before.id) else { return };
         track.drops.clone_from(&before.drops);
+        track.ends = before.ends;
+        let Some(old) = track.range(drop, part) else { return };
         track.set_part(drop, part, range(old));
-        let now = track.drops[drop].range(part);
+        let now = track.range(drop, part);
         let end = matches!(self.drag, Some(Drag::End { .. }));
         self.hint = now.map(|(from, to)| (deck, if end { to } else { from }));
         self.changed(before.id, cx);
@@ -1500,6 +1545,8 @@ impl Prep {
             Mark1 => |s, _w, cx| s.mark(Part::Rest, cx),
             Mark2 => |s, _w, cx| s.mark(Part::Build, cx),
             Mark3 => |s, _w, cx| s.mark(Part::Section, cx),
+            Mark4 => |s, _w, cx| s.mark(Part::Intro, cx),
+            Mark5 => |s, _w, cx| s.mark(Part::Outro, cx),
             NudgeEarlier => |s, _w, cx| s.nudge(-0.005, cx),
             NudgeLater => |s, _w, cx| s.nudge(0.005, cx),
             PreviousDrop => |s, _w, cx| s.next_drop(s.key_deck(), -1, cx),
@@ -1710,6 +1757,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("1", Mark1, here),
         KeyBinding::new("2", Mark2, here),
         KeyBinding::new("3", Mark3, here),
+        KeyBinding::new("4", Mark4, here),
+        KeyBinding::new("5", Mark5, here),
         KeyBinding::new(",", NudgeEarlier, here),
         KeyBinding::new(".", NudgeLater, here),
         KeyBinding::new("[", PreviousDrop, here),

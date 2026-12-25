@@ -235,6 +235,21 @@ pub fn plan_lead_in(
     Plan { join, drop: join + grid.lasts((from, build.1)), skip: from - build.0 }
 }
 
+/// Seconds to fade from one track to the next.
+pub const CROSSFADE: f64 = 4.;
+
+/// Where a track starts, and how many seconds it fades in for. It comes in over the last bars of the
+/// intro, so that the first verse begins just as the track before it is gone. Without an intro ahead
+/// of the rest loop, it starts in the rest loop.
+pub fn entry(grid: &Grid, intro: Option<i32>, rest: i32) -> (f64, f64) {
+    let Some(verse) = intro.filter(|bar| *bar <= rest) else { return (grid.bar(rest), CROSSFADE) };
+    let mut from = verse;
+    while from > 0 && grid.lasts((from, verse)) < CROSSFADE - HAIR {
+        from -= 1;
+    }
+    (grid.bar(from), grid.lasts((from, verse)).max(CROSSFADE))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +260,16 @@ mod tests {
         tracks: HashMap<String, Vec<Tempo>>,
         bars: Vec<BarCase>,
         plans: Vec<PlanCase>,
+        entries: Vec<EntryCase>,
+    }
+    #[derive(Deserialize)]
+    struct EntryCase {
+        name: String,
+        track: String,
+        intro: Option<i32>,
+        rest: i32,
+        at: f64,
+        fade: f64,
     }
     #[derive(Deserialize)]
     struct BarCase {
@@ -286,6 +311,10 @@ mod tests {
             assert!(close(plan.join, c.join), "{}: {plan:?}", c.name);
             assert!(close(plan.drop, c.drop), "{}: {plan:?}", c.name);
             assert_eq!(plan.skip, c.skip, "{}", c.name);
+        }
+        for c in &shared.entries {
+            let (at, fade) = entry(&grid(&c.track), c.intro, c.rest);
+            assert!(close(at, c.at) && close(fade, c.fade), "{}: {at} {fade}", c.name);
         }
     }
 
